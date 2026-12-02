@@ -1,4 +1,4 @@
-import prisma from "../config/database.js";
+﻿import prisma from "../config/database.js";
 import {
   obtenerNovedadesAprobadas,
   obtenerHistorialIncapacidades,
@@ -9,6 +9,32 @@ import {
   calcularDescuentoCalamidad,
 } from "../services/nomina.service.js";
 import { PARAMETROS_LABORALES } from "../config/parametrosLaborales.js";
+
+const CAMPOS_AUDITORIA_NOMINA = [
+  "salarioBase",
+  "incapacidad",
+  "horasExtra",
+  "recargos",
+  "bonificaciones",
+  "descuentos",
+  "auxilioTransporte",
+  "ingresoBaseCotizacion",
+  "salud",
+  "pension",
+  "totalDevengado",
+  "totalDeducciones",
+  "netoPagar",
+];
+
+function obtenerSnapshotNomina(nomina) {
+  return Object.fromEntries(
+    CAMPOS_AUDITORIA_NOMINA.map((campo) => [
+      campo,
+      nomina[campo] == null ? null : String(nomina[campo]),
+    ])
+  );
+}
+
 
 function redondearMoneda(valor) {
   return Math.round(Number(valor));
@@ -23,6 +49,12 @@ function diaUtc(valor, finDelDia) {
   return new Date(
     `${texto}T${finDelDia ? "23:59:59.999" : "00:00:00.000"}Z`
   );
+}
+
+function obtenerDiaSiguiente(valor) {
+  const fecha = diaUtc(valor, false);
+  fecha.setUTCDate(fecha.getUTCDate() + 1);
+  return fecha;
 }
 
 function diasDelPeriodo(inicio, fin) {
@@ -40,17 +72,56 @@ function diasDelPeriodo(inicio, fin) {
   return Math.round((hasta - desde) / 86400000) + 1;
 }
 
+//Verifica si una fecha pertenece al periodo de nomina que se esta liquidando 
+function fechaDentroDelPeriodo(fecha, inicio, fin) {
+  const fechaTexto =
+    fecha instanceof Date
+      ? fecha.toISOString().slice(0, 10)
+      : String(fecha).slice(0, 10);
+
+  const inicioTexto =
+    inicio instanceof Date
+      ? inicio.toISOString().slice(0, 10)
+      : String(inicio).slice(0, 10);
+
+  const finTexto =
+    fin instanceof Date
+      ? fin.toISOString().slice(0, 10)
+      : String(fin).slice(0, 10);
+
+  return fechaTexto >= inicioTexto && fechaTexto <= finTexto;
+}
+
+//Obtiene unicamnete los dias de descanso remunerado
+//que corresponden al periodo de nomina actual 
+function obtenerFechasDescansoPeriodo(programaciones, inicio, fin) {
+  return programaciones
+    .filter(
+      (programacion) =>
+        programacion.tipoProgramacion === "DESCANSO" &&
+        fechaDentroDelPeriodo(programacion.fecha, inicio, fin)
+    )
+    .map((programacion) =>
+      programacion.fecha.toISOString().slice(0, 10)
+    );
+}
+
+
 function calcularAuxilio(salario, dias) {
   const minimo = PARAMETROS_LABORALES.salarioMinimo ?? 1750905;
 
   if (Number(salario) > minimo * 2) return 0;
 
-  const auxilioQuincena =
-    PARAMETROS_LABORALES.auxilioQuincena ?? 124548;
-
   return redondearMoneda(
-    (auxilioQuincena / 15) * Math.min(dias, 30)
+    PARAMETROS_LABORALES.auxilioTransporte ?? 124548
   );
+}
+
+
+function calcularImporteHoras(valorHora, horas, porcentaje, incluyeBase) {
+  const factor = incluyeBase ? 1 + porcentaje : porcentaje;
+
+  return valorHora * factor * horas;
 }
 
 function calcularValoresNomina(analisisProgramaciones, salarioBase) {
@@ -58,30 +129,19 @@ function calcularValoresNomina(analisisProgramaciones, salarioBase) {
   const valorHoraSinRedondear =
     salario / PARAMETROS_LABORALES.horasMensuales;
 
+  const extras = PARAMETROS_LABORALES.horasExtra;
+  const recargos = PARAMETROS_LABORALES.recargos;
+
   const horasExtraSinRedondear =
-    analisisProgramaciones.horasExtraDiurnas *
-      valorHoraSinRedondear *
-      (1 + PARAMETROS_LABORALES.horasExtra.diurna) +
-    analisisProgramaciones.horasExtraNocturnas *
-      valorHoraSinRedondear *
-      (1 + PARAMETROS_LABORALES.horasExtra.nocturna) +
-    analisisProgramaciones.horasExtraDiurnasFestivas *
-      valorHoraSinRedondear *
-      (1 + PARAMETROS_LABORALES.horasExtra.festivaDiurna) +
-    analisisProgramaciones.horasExtraNocturnasFestivas *
-      valorHoraSinRedondear *
-      (1 + PARAMETROS_LABORALES.horasExtra.festivaNocturna);
+    calcularImporteHoras(valorHoraSinRedondear, analisisProgramaciones.horasExtraDiurnas, extras.diurna, true) +
+    calcularImporteHoras(valorHoraSinRedondear, analisisProgramaciones.horasExtraNocturnas, extras.nocturna, true) +
+    calcularImporteHoras(valorHoraSinRedondear, analisisProgramaciones.horasExtraDiurnasFestivas, extras.festivaDiurna, true) +
+    calcularImporteHoras(valorHoraSinRedondear, analisisProgramaciones.horasExtraNocturnasFestivas, extras.festivaNocturna, true);
 
   const recargosSinRedondear =
-    analisisProgramaciones.recargoNocturno *
-      valorHoraSinRedondear *
-      PARAMETROS_LABORALES.recargos.nocturno +
-    analisisProgramaciones.recargoFestivo *
-      valorHoraSinRedondear *
-      PARAMETROS_LABORALES.recargos.festivo +
-    analisisProgramaciones.recargoNocturnoFestivo *
-      valorHoraSinRedondear *
-      PARAMETROS_LABORALES.recargos.nocturnoFestivo;
+    calcularImporteHoras(valorHoraSinRedondear, analisisProgramaciones.recargoNocturno, recargos.nocturno, false) +
+    calcularImporteHoras(valorHoraSinRedondear, analisisProgramaciones.recargoFestivo, recargos.festivo, false) +
+    calcularImporteHoras(valorHoraSinRedondear, analisisProgramaciones.recargoNocturnoFestivo, recargos.nocturnoFestivo, false);
 
   return {
     valorHora: redondearMoneda(valorHoraSinRedondear),
@@ -89,6 +149,7 @@ function calcularValoresNomina(analisisProgramaciones, salarioBase) {
     recargos: redondearMoneda(recargosSinRedondear),
   };
 }
+
 
 function calcularDetalleConceptos(analisis, salarioBase, totales) {
   const valorHoraExacto =
@@ -100,8 +161,12 @@ function calcularDetalleConceptos(analisis, salarioBase, totales) {
   function crearLinea(horas, porcentaje, incluyeBase) {
     const cantidad = Number(horas || 0);
     const factor = Number(porcentaje || 0);
-    const tarifaExacta =
-      valorHoraExacto * (incluyeBase ? 1 + factor : factor);
+    const tarifaExacta = calcularImporteHoras(
+      valorHoraExacto,
+      1,
+      factor,
+      incluyeBase
+    );
 
     return {
       horas: cantidad,
@@ -242,13 +307,21 @@ function calcularSalarioCausado(
   const valorDia = salario / 30;
   const dias = Math.min(Number(diasPeriodo) || 0, 30);
   const diasIncapacidad = Number(incapacidad?.cantidadDias ?? 0);
+
+  const salarioQuincenal = salario / 2;
   const descuentoSalario = valorDia * diasIncapacidad;
+
   const salarioCausado =
-    valorDia * dias -
+    salarioQuincenal -
     descuentoSalario +
     Number(incapacidad?.valorTotal ?? 0);
 
-  return { valorDia, descuentoSalario, salarioCausado, dias };
+  return {
+    valorDia,
+    descuentoSalario,
+    salarioCausado,
+    dias,
+  };
 }
 
 function totalesDeNomina({
@@ -299,7 +372,6 @@ export async function crearNomina(req, res) {
       empleadoId,
       periodoInicio,
       periodoFin,
-      salarioBase,
       bonificaciones,
       descuentos,
     } = req.body;
@@ -326,6 +398,14 @@ export async function crearNomina(req, res) {
       });
     }
 
+    const salario = redondearMoneda(Number(empleado.salarioBase));
+
+    if (!Number.isFinite(salario) || salario <= 0) {
+      return res.status(400).json({
+        error: "El salario base del empleado no es válido",
+      });
+    }
+
     // Normalizar las fechas del período.
     const fechaInicioNormalizada = String(periodoInicio).slice(0, 10);
     const inicio = diaUtc(fechaInicioNormalizada, false);
@@ -338,6 +418,19 @@ export async function crearNomina(req, res) {
     const [anioFin, mesFin, diaFin] =
       fechaFinNormalizada.split("-").map(Number);
 
+    const anioActual = new Date().getUTCFullYear();
+    if (
+      !Number.isInteger(anioInicio) ||
+      !Number.isInteger(anioFin) ||
+      anioInicio < 2020 ||
+      anioInicio > anioActual + 1 ||
+      anioFin < 2020 ||
+      anioFin > anioActual + 1
+    ) {
+      return res.status(400).json({
+        error: `Año fuera de rango (${anioInicio} - ${anioFin}). Verifique las fechas del período.`,
+      });
+    }
     const ultimoDiaMes = new Date(
       Date.UTC(anioFin, mesFin, 0)
     ).getUTCDate();
@@ -401,6 +494,7 @@ export async function crearNomina(req, res) {
     const nominasExistentes = await prisma.nomina.findMany({
       where: {
         empleadoId,
+        estado: { not: "ANULADA" },
         periodoInicio: {
           lte: diaUtc(fechaFinNormalizada, true),
         },
@@ -478,9 +572,14 @@ export async function crearNomina(req, res) {
       fin
     );
 
-    const salario = redondearMoneda(
-      Number(nomina.empleado.salarioBase)
+    const fechaDiaSiguiente = obtenerDiaSiguiente(fin);
+
+    const novedadesDiaSiguiente = await obtenerNovedadesAprobadas(
+      empleadoId,
+      fechaDiaSiguiente,
+      fechaDiaSiguiente
     );
+
 
     const incapacidad = calcularIncapacidades(
       historialIncapacidades,
@@ -493,14 +592,12 @@ export async function crearNomina(req, res) {
       (item) => item.fecha
     );
 
-    const fechasDescanso = programaciones
-      .filter(
-        (programacion) =>
-          programacion.tipoProgramacion === "DESCANSO"
-      )
-      .map((programacion) =>
-        programacion.fecha.toISOString().slice(0, 10)
-      );
+    const fechasDescanso = obtenerFechasDescansoPeriodo(
+      programaciones,
+      inicio,
+      fin
+    );
+
 
       const calamidad = calcularDescuentoCalamidad(
         historialCalamidades,
@@ -516,7 +613,7 @@ export async function crearNomina(req, res) {
 
       const novedadesParaAnalisis = [
         ...new Map(
-          [...novedades, ...historialCalamidades].map(
+          [...novedades, ...novedadesDiaSiguiente, ...historialCalamidades].map(
             (novedad) => [novedad.id, novedad]
           )
         ).values(),
@@ -526,7 +623,9 @@ export async function crearNomina(req, res) {
       programaciones,
       {},
       novedadesParaAnalisis,
-      fechasIncapacidad
+      fechasIncapacidad,
+      inicio,
+      fin
     );
 
 
@@ -589,6 +688,7 @@ export async function crearNomina(req, res) {
 
     const datos = {
       salarioBase: Number((salario / 2).toFixed(2)),
+      incapacidad: redondearMoneda(incapacidad.valorTotal),
       horasExtra,
       recargos,
       bonificaciones: bono,
@@ -617,13 +717,108 @@ export async function crearNomina(req, res) {
       },
     };
 
-    const nomina = nominaExistente
-      ? await prisma.nomina.update({
-          where: { id: nominaExistente.id },
+    const usuarioId = req.usuario.usuarioId;
+    
+    
+    const resultadoTransaccion = await prisma.$transaction(async (tx) => {
+      // Serializar las operaciones de nómina del mismo empleado.
+      await tx.$queryRaw`
+        WITH bloqueo AS MATERIALIZED (
+          SELECT pg_advisory_xact_lock(
+            hashtextextended('nomina:' || ${empleadoId}, 0)
+          )
+        )
+        SELECT 1 AS compatible
+        FROM bloqueo
+      `;
+
+      // Volver a consultar los cruces dentro de la transacción.
+      const nominasActuales = await tx.nomina.findMany({
+        where: {
+          empleadoId,
+          periodoInicio: {
+            lte: diaUtc(fechaFinNormalizada, true),
+          },
+          periodoFin: {
+            gte: inicio,
+          },
+        },
+        select: {
+          id: true,
+          periodoInicio: true,
+          periodoFin: true,
+          estado: true,
+        },
+      });
+
+      if (nominasActuales.length > 1) {
+        return {
+          conflicto: true,
+          mensaje:
+            "Existen varias nóminas que se cruzan con este período. Revise los registros antes de continuar.",
+          nominas: nominasActuales,
+        };
+      }
+
+      const existente = nominasActuales[0] ?? null;
+
+      if (existente) {
+        const inicioExistente = existente.periodoInicio
+          .toISOString()
+          .slice(0, 10);
+
+        const finExistente = existente.periodoFin
+          .toISOString()
+          .slice(0, 10);
+
+        const mismoPeriodo =
+          inicioExistente === fechaInicioNormalizada &&
+          finExistente === fechaFinNormalizada;
+
+        if (!mismoPeriodo) {
+          return {
+            conflicto: true,
+            mensaje:
+              "Ya existe una nómina con un período que se cruza con el solicitado. No se creó ni modificó ninguna nómina.",
+            nominas: nominasActuales,
+          };
+        }
+
+        if (existente.estado !== "CALCULADA") {
+          return {
+            conflicto: true,
+            mensaje:
+              `La nómina existente está en estado ${existente.estado}. Solo se pueden recalcular nóminas CALCULADAS.`,
+          };
+        }
+      }
+
+      let registroNomina;
+      let creada = false;
+
+      if (existente) {
+        const actualizacion = await tx.nomina.updateMany({
+          where: {
+            id: existente.id,
+            estado: "CALCULADA",
+          },
           data: datos,
+        });
+
+        if (actualizacion.count !== 1) {
+          return {
+            conflicto: true,
+            mensaje:
+              "La nómina cambió de estado durante la operación. Consulte su estado actual antes de continuar.",
+          };
+        }
+
+        registroNomina = await tx.nomina.findUnique({
+          where: { id: existente.id },
           include: includeEmpleado,
-        })
-      : await prisma.nomina.create({
+        });
+      } else {
+        registroNomina = await tx.nomina.create({
           data: {
             empleadoId,
             periodoInicio: inicio,
@@ -632,6 +827,30 @@ export async function crearNomina(req, res) {
           },
           include: includeEmpleado,
         });
+
+        creada = true;
+      }
+
+      await tx.historialNomina.create({
+        data: {
+          tipo: creada ? "CREACION" : "RECALCULO",
+          estadoAnterior: existente?.estado ?? null,
+          estadoNuevo: registroNomina.estado,
+          datosAnteriores: existente
+            ? obtenerSnapshotNomina(existente)
+            : undefined,
+          datosNuevos: obtenerSnapshotNomina(registroNomina),
+          nominaId: registroNomina.id,
+          usuarioId,
+        },
+      });
+
+      return {
+        registroNomina,
+        creada,
+      };
+    });
+
 
     return res.status(nominaExistente ? 200 : 201).json({
       mensaje: nominaExistente
@@ -657,6 +876,16 @@ export async function crearNomina(req, res) {
     });
   } catch (error) {
     console.error("ERROR CREANDO NÓMINA:", error);
+    const esCruce =
+      error?.code === "23P01" ||
+      error?.meta?.code === "23P01" ||
+      String(error?.message ?? "").includes("nomina_sin_cruce");
+
+    if (esCruce) {
+      return res.status(409).json({
+        error: "Existe otra nómina con un período que se cruza. No se guardó ningún cambio.",
+      });
+    }
 
     return res.status(500).json({
       error: "Error al crear la nómina",
@@ -724,21 +953,36 @@ export async function obtenerNomina(req, res) {
     const fin = nomina.periodoFin;
 
     const [
-      historialIncapacidades,
-      historialCalamidades,
-      programaciones,
-    ] = await Promise.all([
-      obtenerHistorialIncapacidades(nomina.empleadoId, fin),
-      obtenerHistorialCalamidades(nomina.empleadoId, fin),
-      obtenerProgramacionesCumplidas(
-        nomina.empleadoId,
-        inicio,
-        fin
-      ),
-    ]);
+    historialIncapacidades,
+    historialCalamidades,
+    programaciones,
+    novedades,
+  ] = await Promise.all([
+    obtenerHistorialIncapacidades(nomina.empleadoId, fin),
+    obtenerHistorialCalamidades(nomina.empleadoId, fin),
+    obtenerProgramacionesCumplidas(
+      nomina.empleadoId,
+      inicio,
+      fin
+    ),
+    obtenerNovedadesAprobadas(
+      nomina.empleadoId,
+      inicio,
+      fin
+    ),
+  ]);
+
+  const fechaDiaSiguiente = obtenerDiaSiguiente(fin);
+
+  const novedadesDiaSiguiente = await obtenerNovedadesAprobadas(
+    nomina.empleadoId,
+    fechaDiaSiguiente,
+    fechaDiaSiguiente
+  );
+
 
     const salario = redondearMoneda(
-      Number(nomina.empleado.salarioBase)
+      Number(nomina.salarioBase) * 2
     );
 
     const incapacidad = calcularIncapacidades(
@@ -752,14 +996,11 @@ export async function obtenerNomina(req, res) {
       (item) => item.fecha
     );
 
-    const fechasDescanso = programaciones
-      .filter(
-        (programacion) =>
-          programacion.tipoProgramacion === "DESCANSO"
-      )
-      .map((programacion) =>
-        programacion.fecha.toISOString().slice(0, 10)
-      );
+    const fechasDescanso = obtenerFechasDescansoPeriodo(
+      programaciones,
+      inicio,
+      fin
+    );
 
     const calamidad = calcularDescuentoCalamidad(
       historialCalamidades,
@@ -769,18 +1010,87 @@ export async function obtenerNomina(req, res) {
       [...fechasIncapacidad, ...fechasDescanso]
     );
 
-    return res.json({
+    const novedadesParaAnalisis = [
+      ...new Map(
+        [...novedades, ...novedadesDiaSiguiente, ...historialCalamidades].map(
+          (novedad) => [novedad.id, novedad]
+        )
+      ).values(),
+    ];
+
+    const analisisProgramaciones = analizarProgramaciones(
+      programaciones,
+      {},
+      novedadesParaAnalisis,
+      fechasIncapacidad,
+      inicio,
+      fin
+    );
+
+    
+    const { detalleHorasExtra, detalleRecargos } =
+      calcularDetalleConceptos(analisisProgramaciones, salario, {
+        horasExtra: Number(nomina.horasExtra || 0),
+        recargos: Number(nomina.recargos || 0),
+      });
+return res.json({
       ...nomina,
+      incapacidad,
       calamidad,
       descuentoCalamidad: redondearMoneda(
         calamidad.valorTotal
       ),
+      analisisProgramaciones,
+      detalleHorasExtra,
+      detalleRecargos,
     });
   } catch (error) {
     console.error("ERROR OBTENIENDO NÓMINA:", error);
 
     return res.status(500).json({
       error: "Error al obtener la nómina",
+      detalle: error.message,
+    });
+  }
+}
+
+export async function obtenerHistorialNomina(req, res) {
+  try {
+    const { id } = req.params;
+
+    const nomina = await prisma.nomina.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+
+    if (!nomina) {
+      return res.status(404).json({
+        error: "Nómina no encontrada",
+      });
+    }
+
+    const historial = await prisma.historialNomina.findMany({
+      where: { nominaId: id },
+      include: {
+        usuario: {
+          select: {
+            id: true,
+            nombre: true,
+            email: true,
+          },
+        },
+      },
+      orderBy: {
+        fecha: "desc",
+      },
+    });
+
+    return res.json(historial);
+  } catch (error) {
+    console.error("ERROR OBTENIENDO HISTORIAL DE NÓMINA:", error);
+
+    return res.status(500).json({
+      error: "Error al obtener el historial de la nómina",
       detalle: error.message,
     });
   }
@@ -869,33 +1179,33 @@ export async function actualizarNomina(req, res) {
       });
     }
 
-    const nominasDelPeriodo = await prisma.nomina.findMany({
+    const nominasSuperpuestas = await prisma.nomina.findMany({
       where: {
         empleadoId: nomina.empleadoId,
+        id: { not: id },
+        estado: { not: "ANULADA" },
         periodoInicio: {
-          gte: diaUtc(fechaInicioNormalizada, false),
-          lte: diaUtc(fechaInicioNormalizada, true),
+          lte: diaUtc(fechaFinNormalizada, true),
         },
         periodoFin: {
           gte: diaUtc(fechaInicioNormalizada, false),
-          lte: diaUtc(fechaFinNormalizada, true),
         },
       },
       select: {
         id: true,
         periodoInicio: true,
         periodoFin: true,
+        estado: true,
       },
     });
 
-    if (nominasDelPeriodo.length > 1) {
+    if (nominasSuperpuestas.length > 0) {
       return res.status(409).json({
         error:
-          "Existen varias nóminas para esta quincena. No se puede recalcular hasta revisar los registros duplicados.",
-        nominas: nominasDelPeriodo,
+          "Existen otras nóminas con períodos superpuestos. No se puede recalcular hasta revisar los registros.",
+        nominas: nominasSuperpuestas,
       });
     }
-
     const empleado = await prisma.empleado.findUnique({
       where: { id: nomina.empleadoId },
     });
@@ -907,7 +1217,7 @@ export async function actualizarNomina(req, res) {
     }
 
     const inicio = diaUtc(nomina.periodoInicio, false);
-    const fin = diaUtc(nomina.periodoFin, true);
+    const fin = diaUtc(fechaFinNormalizada, true);
 
     const novedades = await obtenerNovedadesAprobadas(
       nomina.empleadoId,
@@ -931,6 +1241,14 @@ export async function actualizarNomina(req, res) {
       fin
     );
 
+    const fechaDiaSiguiente = obtenerDiaSiguiente(fin);
+
+    const novedadesDiaSiguiente = await obtenerNovedadesAprobadas(
+      nomina.empleadoId,
+      fechaDiaSiguiente,
+      fechaDiaSiguiente
+    );
+
     const salarioBase = redondearMoneda(Number(empleado.salarioBase));
 
     const incapacidad = calcularIncapacidades(
@@ -944,14 +1262,11 @@ export async function actualizarNomina(req, res) {
       (item) => item.fecha
     );
 
-    const fechasDescanso = programaciones
-  .filter(
-    (programacion) =>
-      programacion.tipoProgramacion === "DESCANSO"
-  )
-  .map((programacion) =>
-    programacion.fecha.toISOString().slice(0, 10)
-  );
+    const fechasDescanso = obtenerFechasDescansoPeriodo(
+      programaciones,
+      inicio,
+      fin
+    );
 
 const calamidad = calcularDescuentoCalamidad(
   historialCalamidades,
@@ -967,7 +1282,7 @@ const descuentoCalamidad = redondearMoneda(
 
 const novedadesParaAnalisis = [
   ...new Map(
-    [...novedades, ...historialCalamidades].map(
+    [...novedades, ...novedadesDiaSiguiente, ...historialCalamidades].map(
       (novedad) => [novedad.id, novedad]
     )
   ).values(),
@@ -977,13 +1292,12 @@ const analisisProgramaciones = analizarProgramaciones(
   programaciones,
   {},
   novedadesParaAnalisis,
-  fechasIncapacidad
+  fechasIncapacidad,
+  inicio,
+  fin
 );
 
-    const dias = diasDelPeriodo(
-      diaUtc(nomina.periodoInicio, false),
-      diaUtc(nomina.periodoFin, false)
-    );
+    const dias = diasDelPeriodo(inicio, fin);
 
     const {
       valorDia,
@@ -1029,34 +1343,53 @@ const analisisProgramaciones = analizarProgramaciones(
       auxilio,
     });
 
-    const nominaActualizada = await prisma.nomina.update({
-      where: { id },
-      data: {
-        salarioBase: Number((salarioBase / 2).toFixed(2)),
-        horasExtra,
-        recargos,
-        bonificaciones,
-        descuentos,
-        auxilioTransporte: auxilio,
-        ingresoBaseCotizacion: ibc,
-        salud,
-        pension,
-        totalDevengado,
-        totalDeducciones,
-        netoPagar,
-      },
-      include: {
-        empleado: {
-          select: {
-            id: true,
-            nombres: true,
-            apellidos: true,
-            documento: true,
-            salarioBase: true,
-            activo: true,
+    const usuarioId = req.usuario.usuarioId;
+    
+    const nominaActualizada = await prisma.$transaction(async (tx) => {
+      const registroNomina = await tx.nomina.update({
+        where: { id },
+        data: {
+          salarioBase: Number((salarioBase / 2).toFixed(2)),
+          incapacidad: redondearMoneda(incapacidad.valorTotal),
+          horasExtra,
+          recargos,
+          bonificaciones,
+          descuentos,
+          auxilioTransporte: auxilio,
+          ingresoBaseCotizacion: ibc,
+          salud,
+          pension,
+          totalDevengado,
+          totalDeducciones,
+          netoPagar,
+        },
+        include: {
+          empleado: {
+            select: {
+              id: true,
+              nombres: true,
+              apellidos: true,
+              documento: true,
+              salarioBase: true,
+              activo: true,
+            },
           },
         },
-      },
+      });
+    
+      await tx.historialNomina.create({
+        data: {
+          tipo: "RECALCULO",
+          estadoAnterior: nomina.estado,
+          estadoNuevo: registroNomina.estado,
+          datosAnteriores: obtenerSnapshotNomina(nomina),
+          datosNuevos: obtenerSnapshotNomina(registroNomina),
+          nominaId: registroNomina.id,
+          usuarioId,
+        },
+      });
+    
+      return registroNomina;
     });
 
     return res.json({
@@ -1082,6 +1415,16 @@ const analisisProgramaciones = analizarProgramaciones(
 
   } catch (error) {
     console.error("ERROR RECALCULANDO NÓMINA:", error);
+    const esCruce =
+      error?.code === "23P01" ||
+      error?.meta?.code === "23P01" ||
+      String(error?.message ?? "").includes("nomina_sin_cruce");
+
+    if (esCruce) {
+      return res.status(409).json({
+        error: "Existe otra nómina con un período que se cruza. No se guardó ningún cambio.",
+      });
+    }
 
     return res.status(500).json({
       error: "Error al recalcular la nómina",
@@ -1129,9 +1472,46 @@ export async function cambiarEstadoNomina(req, res) {
       });
     }
 
-    const nominaActualizada = await prisma.nomina.update({
-      where: { id },
-      data: { estado },
+    const tipoEventoPorEstado = {
+      APROBADA: "APROBACION",
+      PAGADA: "PAGO",
+      ANULADA: "ANULACION",
+    };
+    
+    const usuarioId = req.usuario.usuarioId;
+    
+    const nominaActualizada = await prisma.$transaction(async (tx) => {
+      const resultado = await tx.nomina.updateMany({
+        where: {
+          id,
+          estado: nomina.estado,
+        },
+        data: { estado },
+      });
+    
+      if (resultado.count !== 1) {
+        throw new Error("La nómina cambió de estado durante la operación. Vuelve a consultar e intenta nuevamente.");
+      }
+    
+      const registroNomina = await tx.nomina.findUnique({
+        where: { id },
+      });
+    
+      if (!registroNomina) {
+        throw new Error("No se pudo recuperar la nómina actualizada.");
+      }
+    
+      await tx.historialNomina.create({
+        data: {
+          tipo: tipoEventoPorEstado[estado],
+          estadoAnterior: nomina.estado,
+          estadoNuevo: registroNomina.estado,
+          nominaId: registroNomina.id,
+          usuarioId,
+        },
+      });
+    
+      return registroNomina;
     });
 
     return res.json({
@@ -1139,6 +1519,15 @@ export async function cambiarEstadoNomina(req, res) {
       nomina: nominaActualizada,
     });
   } catch (error) {
+    if (
+      error.message ===
+      "La nómina cambió de estado durante la operación. Vuelve a consultar e intenta nuevamente."
+    ) {
+      return res.status(409).json({
+        error: error.message,
+      });
+    }
+
     console.error("ERROR CAMBIANDO ESTADO:", error);
 
     return res.status(500).json({
@@ -1147,3 +1536,4 @@ export async function cambiarEstadoNomina(req, res) {
     });
   }
 }
+

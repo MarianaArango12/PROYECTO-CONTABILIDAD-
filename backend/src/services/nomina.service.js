@@ -42,11 +42,27 @@ export function esDomingo(valor) {
 
 export function convertirHoraAMinutos(hora) {
   if (!hora) return null;
-  const [h, m] = String(hora).split(":");
-  const horas = Number(h);
-  const minutos = Number(m);
-  if (!Number.isInteger(horas) || !Number.isInteger(minutos)) return null;
-  if (horas < 0 || horas > 23 || minutos < 0 || minutos > 59) return null;
+
+  const coincidencia = String(hora)
+    .trim()
+    .match(/^(\d{1,2}):(\d{2})$/);
+
+  if (!coincidencia) return null;
+
+  const horas = Number(coincidencia[1]);
+  const minutos = Number(coincidencia[2]);
+
+  if (
+    !Number.isInteger(horas) ||
+    !Number.isInteger(minutos) ||
+    horas < 0 ||
+    horas > 23 ||
+    minutos < 0 ||
+    minutos > 59
+  ) {
+    return null;
+  }
+
   return horas * 60 + minutos;
 }
 
@@ -65,29 +81,70 @@ function esNocturna(minutos) {
 }
 
 export function obtenerSegmentosProgramacion(programacion) {
-  const entrada = programacion.horaEntrada ?? programacion.turno?.horaEntrada ?? null;
-  const salida = programacion.horaSalida ?? programacion.turno?.horaSalida ?? null;
+  const entrada =
+    programacion.horaEntrada ??
+    programacion.turno?.horaEntrada ??
+    null;
+
+  const salida =
+    programacion.horaSalida ??
+    programacion.turno?.horaSalida ??
+    null;
+
   const inicio = convertirHoraAMinutos(entrada);
   const finOriginal = convertirHoraAMinutos(salida);
+
   if (inicio === null || finOriginal === null) return [];
+
   let fin = finOriginal;
-  if (fin <= inicio) fin += 24 * 60;
+
+  if (fin <= inicio) {
+    fin += 24 * 60;
+  }
+
   const fecha = textoFecha(programacion.fecha);
   const bloques = [];
-  for (let minuto = inicio; minuto < fin; ) {
-    const corte = Math.min(minuto + 30, fin);
+
+  for (let minuto = inicio; minuto < fin;) {
     const dia = Math.floor(minuto / (24 * 60));
+    const minutoDia = minuto % (24 * 60);
+    const inicioDia = dia * 24 * 60;
+
     const fechaBloque = fechaUtc(fecha);
-    fechaBloque.setUTCDate(fechaBloque.getUTCDate() + dia);
+    fechaBloque.setUTCDate(
+      fechaBloque.getUTCDate() + dia
+    );
+
     const iso = textoFecha(fechaBloque);
+
+    let corte = Math.min(
+      fin,
+      inicioDia + 24 * 60
+    );
+
+    if (minutoDia < 6 * 60) {
+      corte = Math.min(
+        corte,
+        inicioDia + 6 * 60
+      );
+    } else if (minutoDia < 19 * 60) {
+      corte = Math.min(
+        corte,
+        inicioDia + 19 * 60
+      );
+    }
+
     bloques.push({
+      fecha: iso,
       horas: (corte - minuto) / 60,
-      nocturna: esNocturna(minuto % (24 * 60)),
+      nocturna: esNocturna(minutoDia),
       domingo: esDomingo(iso),
       festivo: esFestivo(iso),
     });
+
     minuto = corte;
   }
+
   return bloques;
 }
 
@@ -175,6 +232,7 @@ export function calcularIncapacidades(
   const inicio = textoFecha(periodoInicio);
   const fin = textoFecha(periodoFin);
   const fechasPorDia = new Map();
+  const diasFinalesPorId = new Map();
 
   const incapacidades = novedades
     .filter(
@@ -194,6 +252,29 @@ export function calcularIncapacidades(
       continue;
     }
 
+    let diaInicial = 1;
+
+    // Una prórroga continúa el conteo de su incapacidad anterior.
+    if (novedad.esProrroga) {
+      const incapacidadAnteriorId = novedad.incapacidadAnteriorId;
+
+      // No calcular una prórroga si no encontramos su antecedente aprobado.
+      if (
+        !incapacidadAnteriorId ||
+        !diasFinalesPorId.has(incapacidadAnteriorId)
+      ) {
+        continue;
+      }
+
+      diaInicial =
+        diasFinalesPorId.get(incapacidadAnteriorId) + 1;
+    }
+
+    const diaFinal = diaInicial + cantidad - 1;
+
+    // Guardar el último día acumulado para posibles prórrogas posteriores.
+    diasFinalesPorId.set(novedad.id, diaFinal);
+
     const fechaInicial = fechaUtc(textoFecha(novedad.fecha));
 
     for (let i = 0; i < cantidad; i++) {
@@ -209,7 +290,7 @@ export function calcularIncapacidades(
       if (!fechasPorDia.has(fechaTexto)) {
         fechasPorDia.set(fechaTexto, {
           fecha: fechaTexto,
-          dia: i + 1,
+          dia: diaInicial + i,
         });
       }
     }
@@ -329,11 +410,18 @@ export function calcularDescuentoCalamidad(
   };
 }
 
+//Analizar las programaciones, cumplidas distribuye las horas por quincena 
+//Y calcula horas ordinarias, extras, recargos y descansos remunerados
+
+// Analizar las programaciones cumplidas, distribuye las horas por quincena
+// y calcula horas ordinarias, extras, recargos y descansos remunerados.
 export function analizarProgramaciones(
   programaciones,
   segundo = [],
   tercero,
-  fechasIncapacidad = []
+  fechasIncapacidad = [],
+  periodoInicio = null,
+  periodoFin = null
 ) {
   const novedades = Array.isArray(tercero)
     ? tercero
@@ -341,11 +429,25 @@ export function analizarProgramaciones(
       ? segundo
       : [];
 
+  const inicioPeriodo = periodoInicio ? textoFecha(periodoInicio) : null;
+  const finPeriodo = periodoFin ? textoFecha(periodoFin) : null;
+
+    const fechaInicioDentroPeriodo = (fecha) => {
+      const fechaTexto = textoFecha(fecha);
+
+      if (inicioPeriodo && fechaTexto < inicioPeriodo) return false;
+      if (finPeriodo && fechaTexto > finPeriodo) return false;
+
+      return true;
+  };
+
   const tope = PARAMETROS_LABORALES.horasOrdinariasQuincena ?? 91;
   const horasDescanso = PARAMETROS_LABORALES.horasDescanso ?? 7;
 
   let acumuladas = 0;
   let totalHorasTrabajadas = 0;
+  let totalHorasNocturnas = 0;
+  let totalHorasDomingo = 0;
   let totalHorasDescansoRemunerado = 0;
   let ordinarias = 0;
   let extraDiurnas = 0;
@@ -360,47 +462,65 @@ export function analizarProgramaciones(
 
   for (const programacion of programaciones) {
     const fecha = textoFecha(programacion.fecha);
+    // El turno completo pertenece al período de su fecha de inicio.
+    if (!fechaInicioDentroPeriodo(fecha)) continue;
 
     if (programacion.tipoProgramacion === "DESCANSO") {
+
       totalHorasDescansoRemunerado += horasDescanso;
+
       detalle.push({
         fecha,
         tipoProgramacion: "DESCANSO",
         horasTrabajadas: 0,
         incapacidad: false,
       });
+
       continue;
     }
 
-    if (
-        tieneIncapacidad(fecha, novedades, fechasIncapacidad) ||
-        tieneCalamidad(fecha, novedades)
-      ) {
-        detalle.push({
-          fecha,
-          tipoProgramacion: "TRABAJO",
-          horasTrabajadas: 0,
-          incapacidad: tieneIncapacidad(
-            fecha,
-            novedades,
-            fechasIncapacidad
-          ),
-          calamidad: tieneCalamidad(fecha, novedades),
-        });
+    let trabajadas = 0;
+    let incapacidad = false;
+    let calamidad = false;
+
+    const segmentos = obtenerSegmentosProgramacion({
+      ...programacion,
+      fecha,
+    });
+
+    for (const bloque of segmentos) {
+      const fechaBloque = bloque.fecha ?? fecha;
+
+
+        const bloqueConIncapacidad = tieneIncapacidad(
+        fechaBloque,
+        novedades,
+        fechasIncapacidad
+      );
+
+      const bloqueConCalamidad = tieneCalamidad(
+        fechaBloque,
+        novedades
+      );
+
+      if (bloqueConIncapacidad || bloqueConCalamidad) {
+        incapacidad = incapacidad || bloqueConIncapacidad;
+        calamidad = calamidad || bloqueConCalamidad;
         continue;
       }
 
-    let trabajadas = 0;
+      if (bloque.nocturna) {
+        totalHorasNocturnas += bloque.horas;
+      }
 
-    for (const bloque of obtenerSegmentosProgramacion({
-      ...programacion,
-      fecha,
-    })) {
+      if (bloque.domingo) {
+        totalHorasDomingo += bloque.horas;
+      }
+
       const descansoObligatorio = bloque.domingo || bloque.festivo;
 
       trabajadas += bloque.horas;
 
-      // Separar las horas ordinarias de las extras, respetando el tope.
       const horasOrdinariasRestantes = Math.max(0, tope - acumuladas);
       const horasOrdinariasBloque = Math.min(
         bloque.horas,
@@ -408,23 +528,20 @@ export function analizarProgramaciones(
       );
       const horasExtraBloque = bloque.horas - horasOrdinariasBloque;
 
-      // Clasificar las horas ordinarias y sus recargos.
+      // Los recargos dominicales y festivos aplican desde la primera hora.
+      // El recargo nocturno ordinario aplica después de completar las 91 horas.
+      if (descansoObligatorio && bloque.nocturna) {
+        recargoNocturnoFestivo += horasOrdinariasBloque;
+      } else if (descansoObligatorio) {
+        recargoFestivo += horasOrdinariasBloque;
+      } else if (bloque.nocturna) {
+        recargoNocturno += horasOrdinariasBloque;
+      }
+
       if (horasOrdinariasBloque > 0) {
         ordinarias += horasOrdinariasBloque;
         acumuladas += horasOrdinariasBloque;
-
-        if (descansoObligatorio && bloque.nocturna) {
-          recargoFestivo += horasOrdinariasBloque;
-          recargoNocturnoFestivo += horasOrdinariasBloque;
-        } else if (descansoObligatorio) {
-          recargoFestivo += horasOrdinariasBloque;
-        } else if (bloque.nocturna) {
-          recargoNocturno += horasOrdinariasBloque;
-        }
-
       }
-
-      // Clasificar el excedente como horas extras.
       if (horasExtraBloque > 0) {
         if (descansoObligatorio && bloque.nocturna) {
           extraNocturnasFestivas += horasExtraBloque;
@@ -444,29 +561,33 @@ export function analizarProgramaciones(
       fecha,
       tipoProgramacion: "TRABAJO",
       horasTrabajadas: trabajadas,
-      incapacidad: false,
+      incapacidad,
+      calamidad,
     });
   }
 
   return {
-    totalHorasTrabajadas,
-    totalHorasDescansoRemunerado,
-    horasOrdinarias: ordinarias,
-    horasExtraDiurnas: extraDiurnas,
-    horasExtraNocturnas: extraNocturnas,
-    horasExtraDiurnasFestivas: extraDiurnasFestivas,
-    horasExtraNocturnasFestivas: extraNocturnasFestivas,
-    horasExtraTotales:
-      extraDiurnas +
-      extraNocturnas +
-      extraDiurnasFestivas +
-      extraNocturnasFestivas,
-    recargoNocturno,
-    recargoFestivo,
-    recargoNocturnoFestivo,
-    detalle,
-  };
+  totalHorasTrabajadas,
+  totalHorasNocturnas,
+  totalHorasDomingo,
+  totalHorasDescansoRemunerado,
+  horasOrdinarias: ordinarias,
+  horasExtraDiurnas: extraDiurnas,
+  horasExtraNocturnas: extraNocturnas,
+  horasExtraDiurnasFestivas: extraDiurnasFestivas,
+  horasExtraNocturnasFestivas: extraNocturnasFestivas,
+  horasExtraTotales:
+    extraDiurnas +
+    extraNocturnas +
+    extraDiurnasFestivas +
+    extraNocturnasFestivas,
+  recargoNocturno,
+  recargoFestivo,
+  recargoNocturnoFestivo,
+  detalle,
+};
 }
+
 
 export function calcularHorasExtra(analisis, valorHora) {
   const extra = PARAMETROS_LABORALES.horasExtra ?? {
@@ -567,15 +688,27 @@ export async function obtenerHistorialCalamidades(
   return resultados;
 }
 
-export async function obtenerProgramacionesCumplidas(empleadoId, periodoInicio, periodoFin) {
+//Consulta las programacones cumplidas del empleado 
+//incluyendo el dia anterior para identificar turnos que cruzan la quincena 
+export async function obtenerProgramacionesCumplidas(
+  empleadoId,
+  periodoInicio,
+  periodoFin
+) {
+  const inicioConsulta = new Date(
+    diaUtc(periodoInicio, false).getTime() - 86400000
+  );
+
   return prisma.programacion.findMany({
     where: {
       empleadoId,
-      fecha: rangoDelPeriodo(periodoInicio, periodoFin),
-
+      fecha: {
+        gte: inicioConsulta,
+        lte: diaUtc(periodoFin, true),
+      },
       OR: [
-      { estado: "CUMPLIDO", tipoProgramacion: "TRABAJO" },
-      { estado: "CUMPLIDO", tipoProgramacion: "DESCANSO" },
+        { estado: "CUMPLIDO", tipoProgramacion: "TRABAJO" },
+        { estado: "CUMPLIDO", tipoProgramacion: "DESCANSO" },
       ],
     },
     include: {

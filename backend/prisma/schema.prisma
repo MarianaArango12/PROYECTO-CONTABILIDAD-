@@ -1,3 +1,4 @@
+
 generator client {
   provider = "prisma-client-js"
   output   = "../src/generated/prisma"
@@ -43,6 +44,7 @@ model Usuario {
 
   novedadesCreadas   Novedad[] @relation("NovedadesCreadas")
   novedadesRevisadas Novedad[] @relation("NovedadesRevisadas")
+  historialNominas HistorialNomina[]
 
   empresa Empresa @relation(fields: [empresaId], references: [id])
   rol     Rol     @relation(fields: [rolId], references: [id])
@@ -72,7 +74,14 @@ model Turno {
 
   programaciones Programacion[]
   obras          Obra[]
+
+  configuracionesFijas ConfiguracionRotacion[] @relation("TurnoFijo")
+  configuracionesDia   ConfiguracionRotacion[] @relation("TurnoDia")
+  configuracionesNoche ConfiguracionRotacion[] @relation("TurnoNoche")
+  pasosRotacion PasoRotacion[]
 }
+
+ 
 
 model Obra {
   id            String    @id @default(uuid())
@@ -92,6 +101,7 @@ model Obra {
   turno   Turno   @relation(fields: [turnoId], references: [id])
 
   contratos      ContratoEmpleado[]
+  asignaciones   AsignacionObra[]
   programaciones Programacion[]
 }
 
@@ -115,9 +125,36 @@ model Empleado {
   empresa       Empresa @relation(fields: [empresaId], references: [id])
 
   contratos      ContratoEmpleado[]
+  asignacionesObra  AsignacionObra[]
   nominas        Nomina[]
   novedades      Novedad[]
   programaciones Programacion[]
+  configuracionesRotacion ConfiguracionRotacion[]
+}
+
+model AsignacionObra {
+  id            String   @id @default(uuid())
+  fechaInicio   DateTime
+  fechaFin      DateTime?
+  estado        EstadoAsignacionObra @default(ACTIVA)
+  observacion   String?
+  creadoEn      DateTime @default(now())
+  actualizadoEn DateTime @updatedAt
+
+  empleadoId String
+  obraId     String
+
+  empleado Empleado @relation(fields: [empleadoId], references: [id])
+  obra     Obra     @relation(fields: [obraId], references: [id])
+
+  @@index([empleadoId])
+  @@index([obraId])
+  @@index([fechaInicio, fechaFin])
+}
+
+enum EstadoAsignacionObra {
+  ACTIVA
+  FINALIZADA
 }
 
 model ContratoEmpleado {
@@ -173,19 +210,30 @@ model Novedad {
   estado        EstadoNovedad    @default(PENDIENTE)
   fecha         DateTime
   cantidad      Decimal?         @db.Decimal(10, 2)
+  esSalarial    Boolean?
   remunerada    Boolean?
+  esProrroga    Boolean          @default(false)
   observacion   String?
   creadoEn      DateTime         @default(now())
   actualizadoEn DateTime         @updatedAt
 
-  empleadoId    String
-  creadoPorId   String
-  revisadoPorId String?
-  revisadoEn    DateTime?
+  empleadoId            String
+  creadoPorId           String
+  revisadoPorId         String?
+  revisadoEn            DateTime?
+  incapacidadAnteriorId String?
+  nominaId              String?
 
   creadoPor   Usuario  @relation("NovedadesCreadas", fields: [creadoPorId], references: [id])
   empleado    Empleado @relation(fields: [empleadoId], references: [id])
   revisadoPor Usuario? @relation("NovedadesRevisadas", fields: [revisadoPorId], references: [id])
+  nomina      Nomina?  @relation(fields: [nominaId], references: [id], onDelete: SetNull)
+
+  incapacidadAnterior Novedad?  @relation("ProrrogaIncapacidad", fields: [incapacidadAnteriorId], references: [id], onDelete: SetNull)
+  prorrogasIncapacidad Novedad[] @relation("ProrrogaIncapacidad")
+
+  @@index([incapacidadAnteriorId])
+  @@index([nominaId])
 }
 
 model Nomina {
@@ -214,7 +262,9 @@ model Nomina {
   empleadoId  String
   incapacidad Decimal @default(0) @db.Decimal(12, 2)
 
-  empleado Empleado @relation(fields: [empleadoId], references: [id])
+    empleado Empleado @relation(fields: [empleadoId], references: [id])
+    novedades Novedad[]
+    historialNominas HistorialNomina[]
 
   @@unique([empleadoId, periodoInicio, periodoFin])
 }
@@ -225,6 +275,38 @@ enum EstadoNomina {
   APROBADA
   PAGADA
   ANULADA
+}
+
+enum TipoEventoHistorialNomina {
+  CREACION
+  RECALCULO
+  APROBACION
+  PAGO
+  ANULACION
+}
+
+model HistorialNomina {
+  id String @id @default(uuid())
+
+  tipo TipoEventoHistorialNomina
+
+  estadoAnterior EstadoNomina?
+  estadoNuevo    EstadoNomina?
+
+  datosAnteriores Json?
+  datosNuevos     Json?
+
+  motivo String?
+  fecha  DateTime @default(now())
+
+  nominaId  String
+  usuarioId String
+
+  nomina  Nomina  @relation(fields: [nominaId], references: [id], onDelete: Restrict)
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Restrict)
+
+  @@index([nominaId, fecha])
+  @@index([usuarioId, fecha])
 }
 
 enum TipoTurno {
@@ -296,4 +378,64 @@ enum EstadoContrato {
   ACTIVO
   TERMINADO
   SUSPENDIDO
+}
+
+enum ModalidadRotacion {
+  FIJA
+  ALTERNADA
+  PERSONALIZADA
+}
+
+enum InicioRotacion {
+  TRABAJO
+  DIA
+  NOCHE
+  DESCANSO
+}
+
+enum BloquePosteriorDescanso {
+  DIA
+  NOCHE
+}
+
+model ConfiguracionRotacion {
+  id                      String                   @id @default(uuid())
+  modalidad               ModalidadRotacion
+  diasTrabajo             Int
+  diasDescanso            Int
+  inicioRotacion          InicioRotacion?
+  bloquePosteriorDescanso BloquePosteriorDescanso?
+  fechaInicio             DateTime
+  fechaFin                DateTime?
+  creadoEn                DateTime                 @default(now())
+  actualizadoEn           DateTime                 @updatedAt
+
+  empleadoId  String
+  turnoFijoId String?
+  turnoDiaId  String?
+  turnoNocheId String?
+
+  empleado   Empleado @relation(fields: [empleadoId], references: [id])
+  turnoFijo  Turno?   @relation("TurnoFijo", fields: [turnoFijoId], references: [id])
+  turnoDia   Turno?   @relation("TurnoDia", fields: [turnoDiaId], references: [id])
+  turnoNoche Turno?   @relation("TurnoNoche", fields: [turnoNocheId], references: [id])
+
+  pasos PasoRotacion[]
+
+  @@index([empleadoId, fechaInicio, fechaFin])
+}
+model PasoRotacion {
+  id          String   @id @default(uuid())
+  posicion    Int
+  esDescanso  Boolean  @default(false)
+  creadoEn    DateTime @default(now())
+
+  configuracionRotacionId String
+  turnoId                 String?
+
+  configuracionRotacion ConfiguracionRotacion @relation(fields: [configuracionRotacionId], references: [id], onDelete: Cascade)
+  turno                 Turno? @relation(fields: [turnoId], references: [id])
+
+  @@unique([configuracionRotacionId, posicion])
+  @@index([turnoId])
 }

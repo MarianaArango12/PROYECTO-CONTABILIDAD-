@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from 'react';
 
 import {
@@ -11,101 +12,32 @@ import { obtenerEmpleados } from '../services/empleados.service.js';
 
 const TIPOS_NOVEDAD = {
   OPERATIVA: [
-    {
-      value: 'CAMBIO_TURNO',
-      label: 'Cambio de turno',
-    },
-    {
-      value: 'REPROGRAMACION',
-      label: 'Reprogramación',
-    },
-    {
-      value: 'COBERTURA_TURNO',
-      label: 'Cobertura de turno',
-    },
-    {
-      value: 'AUSENCIA_OPERATIVA',
-      label: 'Ausencia operativa',
-    },
-    {
-      value: 'LLEGADA_TARDE',
-      label: 'Llegada tarde',
-    },
-    {
-      value: 'RETIRO_ANTICIPADO',
-      label: 'Retiro anticipado',
-    },
-    {
-      value: 'CAMBIO_PUESTO',
-      label: 'Cambio de puesto',
-    },
+    { value: 'CAMBIO_TURNO', label: 'Cambio de turno' },
+    { value: 'REPROGRAMACION', label: 'Reprogramación' },
+    { value: 'COBERTURA_TURNO', label: 'Cobertura de turno' },
+    { value: 'AUSENCIA_OPERATIVA', label: 'Ausencia operativa' },
+    { value: 'LLEGADA_TARDE', label: 'Llegada tarde' },
+    { value: 'RETIRO_ANTICIPADO', label: 'Retiro anticipado' },
+    { value: 'CAMBIO_PUESTO', label: 'Cambio de puesto' },
   ],
 
   LABORAL: [
-    {
-      value: 'HORA_EXTRA',
-      label: 'Hora extra diurna',
-    },
-    {
-      value: 'HORA_EXTRA_NOCTURNA',
-      label: 'Hora extra nocturna',
-    },
-    {
-      value: 'HORA_EXTRA_DOMINICAL',
-      label: 'Hora extra dominical diurna',
-    },
-    {
-      value: 'HORA_EXTRA_DOMINICAL_NOCTURNA',
-      label: 'Hora extra dominical nocturna',
-    },
-    {
-      value: 'HORA_EXTRA_FESTIVA',
-      label: 'Hora extra festiva diurna',
-    },
-    {
-      value: 'HORA_EXTRA_FESTIVA_NOCTURNA',
-      label: 'Hora extra festiva nocturna',
-    },
-    {
-      value: 'RECARGO',
-      label: 'Recargo nocturno',
-    },
-    {
-      value: 'DOMINICAL',
-      label: 'Recargo dominical',
-    },
-    {
-      value: 'FESTIVO',
-      label: 'Recargo festivo',
-    },
-    {
-      value: 'INCAPACIDAD',
-      label: 'Incapacidad',
-    },
-    {
-      value: 'CALAMIDAD_FAMILIAR',
-      label: 'Calamidad familiar',
-    },
-    {
-      value: 'PERMISO',
-      label: 'Permiso',
-    },
-    {
-      value: 'AUSENCIA',
-      label: 'Ausencia',
-    },
-    {
-      value: 'BONIFICACION',
-      label: 'Bonificación',
-    },
-    {
-      value: 'DESCUENTO',
-      label: 'Descuento',
-    },
-    {
-      value: 'OTRA',
-      label: 'Otra',
-    },
+    { value: 'HORA_EXTRA', label: 'Hora extra diurna' },
+    { value: 'HORA_EXTRA_NOCTURNA', label: 'Hora extra nocturna' },
+    { value: 'HORA_EXTRA_DOMINICAL', label: 'Hora extra dominical diurna' },
+    { value: 'HORA_EXTRA_DOMINICAL_NOCTURNA', label: 'Hora extra dominical nocturna' },
+    { value: 'HORA_EXTRA_FESTIVA', label: 'Hora extra festiva diurna' },
+    { value: 'HORA_EXTRA_FESTIVA_NOCTURNA', label: 'Hora extra festiva nocturna' },
+    { value: 'RECARGO', label: 'Recargo nocturno' },
+    { value: 'DOMINICAL', label: 'Recargo dominical' },
+    { value: 'FESTIVO', label: 'Recargo festivo' },
+    { value: 'INCAPACIDAD', label: 'Incapacidad' },
+    { value: 'CALAMIDAD_FAMILIAR', label: 'Calamidad familiar' },
+    { value: 'PERMISO', label: 'Permiso' },
+    { value: 'AUSENCIA', label: 'Ausencia' },
+    { value: 'BONIFICACION', label: 'Bonificación' },
+    { value: 'DESCUENTO', label: 'Descuento' },
+    { value: 'OTRA', label: 'Otra' },
   ],
 };
 
@@ -122,11 +54,9 @@ const NOMBRES_TIPOS = {
   HORA_EXTRA: 'Hora extra diurna',
   HORA_EXTRA_NOCTURNA: 'Hora extra nocturna',
   HORA_EXTRA_DOMINICAL: 'Hora extra dominical diurna',
-  HORA_EXTRA_DOMINICAL_NOCTURNA:
-    'Hora extra dominical nocturna',
+  HORA_EXTRA_DOMINICAL_NOCTURNA: 'Hora extra dominical nocturna',
   HORA_EXTRA_FESTIVA: 'Hora extra festiva diurna',
-  HORA_EXTRA_FESTIVA_NOCTURNA:
-    'Hora extra festiva nocturna',
+  HORA_EXTRA_FESTIVA_NOCTURNA: 'Hora extra festiva nocturna',
 
   RECARGO: 'Recargo nocturno',
   DOMINICAL: 'Recargo dominical',
@@ -150,7 +80,95 @@ function formatearFecha(fecha) {
     return '-';
   }
 
-  return new Date(fecha).toLocaleDateString('es-CO');
+  const fechaTexto = String(fecha).slice(0, 10);
+  const [anio, mes, dia] = fechaTexto.split('-');
+
+  return `${dia}/${mes}/${anio}`;
+}
+
+// Convierte una fecha a formato YYYY-MM-DD.
+function obtenerFechaTexto(fecha) {
+  if (!fecha) {
+    return '';
+  }
+
+  return String(fecha).slice(0, 10);
+}
+
+// Calcula el último día de una incapacidad.
+function calcularFechaFinIncapacidad(novedad) {
+  const fechaTexto = obtenerFechaTexto(novedad.fecha);
+  const cantidad = Number(novedad.cantidad);
+
+  if (!fechaTexto || !Number.isInteger(cantidad) || cantidad <= 0) {
+    return null;
+  }
+
+  const fecha = new Date(`${fechaTexto}T00:00:00.000Z`);
+
+  if (Number.isNaN(fecha.getTime())) {
+    return null;
+  }
+
+  fecha.setUTCDate(fecha.getUTCDate() + cantidad - 1);
+
+  return fecha;
+}
+
+// Obtiene las incapacidades aprobadas que pueden ser antecedentes
+// de una nueva prórroga.
+function obtenerIncapacidadesAnteriores(
+  novedades,
+  empleadoId,
+  fechaInicio
+) {
+  if (!empleadoId || !fechaInicio) {
+    return [];
+  }
+
+  const inicio = new Date(`${fechaInicio}T00:00:00.000Z`);
+
+  if (Number.isNaN(inicio.getTime())) {
+    return [];
+  }
+
+  return novedades.filter((novedad) => {
+    if (
+      novedad.tipo !== 'INCAPACIDAD' ||
+      novedad.estado !== 'APROBADA' ||
+      novedad.empleadoId !== empleadoId
+    ) {
+      return false;
+    }
+
+    // No permitir utilizar una incapacidad que ya tenga
+    // una prórroga pendiente o aprobada.
+    const tieneProrrogaActiva = novedades.some(
+      (otra) =>
+        otra.esProrroga === true &&
+        otra.incapacidadAnteriorId === novedad.id &&
+        otra.estado !== 'RECHAZADA'
+    );
+
+    if (tieneProrrogaActiva) {
+      return false;
+    }
+
+    const fechaFin = calcularFechaFinIncapacidad(novedad);
+
+    if (!fechaFin) {
+      return false;
+    }
+
+    const diferenciaDias = Math.round(
+      (inicio.getTime() - fechaFin.getTime()) /
+      (1000 * 60 * 60 * 24)
+    );
+
+    // La prórroga debe comenzar exactamente
+    // al día siguiente de terminar la incapacidad anterior.
+    return diferenciaDias === 1;
+  });
 }
 
 function formatearEstado(estado) {
@@ -195,17 +213,20 @@ function Novedades() {
   const [error, setError] = useState('');
   const [mensaje, setMensaje] = useState('');
 
-  // Filtros de la tabla
+  // Filtros de la tabla.
   const [empleadoFiltro, setEmpleadoFiltro] = useState('');
   const [estadoFiltro, setEstadoFiltro] = useState('TODOS');
 
-  const [formulario, setFormulario] = useState({
+    const [formulario, setFormulario] = useState({
     empleadoId: '',
     categoria: '',
     tipo: '',
     fecha: '',
     cantidad: '',
     observacion: '',
+    esSalarial: '',
+    esProrroga: false,
+    incapacidadAnteriorId: '',
   });
 
   useEffect(() => {
@@ -239,7 +260,7 @@ function Novedades() {
 
       setError(
         error.message ||
-          'No se pudieron cargar los datos'
+        'No se pudieron cargar los datos'
       );
     } finally {
       setCargando(false);
@@ -247,23 +268,50 @@ function Novedades() {
   }
 
   function manejarCambio(e) {
-    const { name, value } = e.target;
+  const { name, value } = e.target;
 
-    if (name === 'categoria') {
-      setFormulario((anterior) => ({
-        ...anterior,
-        categoria: value,
-        tipo: '',
-      }));
-
-      return;
-    }
-
+  if (name === 'categoria') {
     setFormulario((anterior) => ({
       ...anterior,
-      [name]: value,
+      categoria: value,
+      tipo: '',
+      esSalarial: '',
+      esProrroga: false,
+      incapacidadAnteriorId: '',
     }));
+
+    return;
   }
+
+  if (name === 'empleadoId') {
+    setFormulario((anterior) => ({
+      ...anterior,
+      empleadoId: value,
+      esSalarial: '',
+      esProrroga: false,
+      incapacidadAnteriorId: '',
+    }));
+
+    return;
+  }
+
+  if (name === 'tipo') {
+    setFormulario((anterior) => ({
+      ...anterior,
+      tipo: value,
+      esSalarial: '',
+      esProrroga: false,
+      incapacidadAnteriorId: '',
+    }));
+
+    return;
+  }
+
+  setFormulario((anterior) => ({
+    ...anterior,
+    [name]: value,
+  }));
+}
 
   async function manejarSubmit(e) {
     e.preventDefault();
@@ -284,6 +332,79 @@ function Novedades() {
       return;
     }
 
+    if (formulario.tipo === 'INCAPACIDAD') {
+      const cantidad = Number(formulario.cantidad);
+
+      if (
+        !Number.isInteger(cantidad) ||
+        cantidad <= 0
+      ) {
+        setError(
+          'La cantidad de días de incapacidad debe ser un número entero mayor que cero.'
+        );
+
+        return;
+      }
+    }
+
+        if (
+      formulario.tipo === 'BONIFICACION' ||
+      formulario.tipo === 'DESCUENTO'
+    ) {
+      const valor = Number(formulario.cantidad);
+
+      if (
+        formulario.cantidad === '' ||
+        !Number.isFinite(valor) ||
+        valor <= 0
+      ) {
+        setError(
+          'El valor de la bonificación o descuento debe ser mayor que cero.'
+        );
+
+        return;
+      }
+
+      if (!formulario.observacion.trim()) {
+        setError(
+          'Debes indicar el motivo de la bonificación o del descuento.'
+        );
+
+        return;
+      }
+    }
+
+    if (
+      formulario.tipo === 'BONIFICACION' &&
+      formulario.esSalarial !== 'true' &&
+      formulario.esSalarial !== 'false'
+    ) {
+      setError(
+        'Debes indicar si la bonificación es salarial o no salarial.'
+      );
+
+      return;
+    }
+
+    if (
+      formulario.tipo === 'INCAPACIDAD' &&
+      formulario.esProrroga
+    ) {
+      const incapacidadValida =
+        incapacidadesAnterioresDisponibles.some(
+          (novedad) =>
+            novedad.id === formulario.incapacidadAnteriorId
+        );
+
+      if (!incapacidadValida) {
+        setError(
+          'Selecciona una incapacidad anterior aprobada y válida para esta prórroga.'
+        );
+
+        return;
+      }
+    }
+
     try {
       setGuardando(true);
 
@@ -298,20 +419,34 @@ function Novedades() {
             ? null
             : Number(formulario.cantidad),
 
-        observacion:
-          formulario.observacion.trim() || null,
+                observacion:
+                  formulario.observacion.trim() || null,
+
+                esSalarial:
+                  formulario.tipo === 'BONIFICACION'
+                    ? formulario.esSalarial === 'true'
+                    : null,
+
+                esProrroga:
+          formulario.tipo === 'INCAPACIDAD' &&
+          formulario.esProrroga === true,
+
+        incapacidadAnteriorId:
+          formulario.tipo === 'INCAPACIDAD' &&
+          formulario.esProrroga
+            ? formulario.incapacidadAnteriorId
+            : null,
       };
 
       await crearNovedad(datos);
 
       setMensaje(
-        'La novedad fue registrada correctamente.'
+        formulario.esProrroga
+          ? 'La prórroga de incapacidad fue registrada correctamente.'
+          : 'La novedad fue registrada correctamente.'
       );
 
-      // Después de registrar, mostramos las novedades
-      // del empleado que acabamos de seleccionar.
       setEmpleadoFiltro(formulario.empleadoId);
-
       setFormulario({
         empleadoId: '',
         categoria: '',
@@ -319,6 +454,9 @@ function Novedades() {
         fecha: '',
         cantidad: '',
         observacion: '',
+        esSalarial: '',
+        esProrroga: false,
+        incapacidadAnteriorId: '',
       });
 
       await cargarDatos();
@@ -327,14 +465,12 @@ function Novedades() {
 
       setError(
         error.message ||
-          'No se pudo registrar la novedad.'
+        'No se pudo registrar la novedad.'
       );
     } finally {
       setGuardando(false);
     }
   }
-
-
 
   async function manejarAprobar(id) {
     const novedad = novedades.find(
@@ -370,6 +506,7 @@ function Novedades() {
         setError(
           'Opción inválida. Escribe REMUNERADA o NO REMUNERADA.'
         );
+
         return;
       }
 
@@ -404,7 +541,7 @@ function Novedades() {
 
       setError(
         error.message ||
-          'No se pudo aprobar la novedad.'
+        'No se pudo aprobar la novedad.'
       );
     }
   }
@@ -434,7 +571,7 @@ function Novedades() {
 
       setError(
         error.message ||
-          'No se pudo rechazar la novedad.'
+        'No se pudo rechazar la novedad.'
       );
     }
   }
@@ -444,7 +581,18 @@ function Novedades() {
       ? TIPOS_NOVEDAD[formulario.categoria] || []
       : [];
 
-  // Filtrar novedades para la tabla
+  const incapacidadesAnterioresDisponibles =
+    obtenerIncapacidadesAnteriores(
+      novedades,
+      formulario.empleadoId,
+      formulario.fecha
+    );
+
+  const empleadoSeleccionado = empleados.find(
+    (empleado) =>
+      empleado.id === empleadoFiltro
+  );
+
   const novedadesFiltradas = novedades.filter(
     (novedad) => {
       const coincideEmpleado =
@@ -455,16 +603,8 @@ function Novedades() {
         estadoFiltro === 'TODOS' ||
         novedad.estado === estadoFiltro;
 
-      return (
-        coincideEmpleado &&
-        coincideEstado
-      );
+      return coincideEmpleado && coincideEstado;
     }
-  );
-
-  const empleadoSeleccionado = empleados.find(
-    (empleado) =>
-      empleado.id === empleadoFiltro
   );
 
   return (
@@ -603,29 +743,171 @@ function Novedades() {
 
             <div className="campo">
               <label htmlFor="cantidad">
-                Cantidad
+                {formulario.tipo === 'BONIFICACION'
+                  ? 'Valor de la bonificación'
+                  : formulario.tipo === 'DESCUENTO'
+                    ? 'Valor del descuento'
+                    : 'Cantidad'}
               </label>
 
               <input
                 id="cantidad"
                 name="cantidad"
                 type="number"
-                min="0"
-                step="0.01"
+                min={
+                  formulario.tipo === 'INCAPACIDAD'
+                    ? '1'
+                    : ['BONIFICACION', 'DESCUENTO'].includes(formulario.tipo)
+                      ? '0.01'
+                      : '0'
+                }
+                step={
+                  formulario.tipo === 'INCAPACIDAD'
+                    ? '1'
+                    : '0.01'
+                }
                 value={formulario.cantidad}
                 onChange={manejarCambio}
-                placeholder="Ej: 4"
+                placeholder={
+                  ['BONIFICACION', 'DESCUENTO'].includes(formulario.tipo)
+                    ? 'Ej: 150000'
+                    : 'Ej: 4'
+                }
+                required={
+                  formulario.tipo === 'INCAPACIDAD' ||
+                  ['BONIFICACION', 'DESCUENTO'].includes(formulario.tipo)
+                }
               />
 
               <small>
-                Horas, días o valor según el tipo de
-                novedad.
+                {formulario.tipo === 'INCAPACIDAD'
+                  ? 'Indica la cantidad de días completos de incapacidad.'
+                  : ['BONIFICACION', 'DESCUENTO'].includes(formulario.tipo)
+                    ? 'Indica el valor en pesos colombianos.'
+                    : 'Horas, días o valor según el tipo de novedad.'}
               </small>
             </div>
 
+            {formulario.tipo === 'BONIFICACION' && (
+              <div className="campo">
+                <label htmlFor="esSalarial">
+                  Naturaleza de la bonificación
+                </label>
+
+                <select
+                  id="esSalarial"
+                  name="esSalarial"
+                  value={formulario.esSalarial}
+                  onChange={manejarCambio}
+                  required
+                >
+                  <option value="">
+                    Selecciona la naturaleza
+                  </option>
+                  <option value="true">Salarial</option>
+                  <option value="false">No salarial</option>
+                </select>
+
+                <small>
+                  Clasifica según la naturaleza real del pago. Los pagos no salariales tienen reglas legales para el IBC.
+                </small>
+              </div>
+            )}
+
+            {/* OPCIÓN DE PRÓRROGA */}
+            {formulario.tipo === 'INCAPACIDAD' && (
+              <div className="campo campo-completo">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={formulario.esProrroga}
+                    onChange={(e) =>
+                      setFormulario((anterior) => ({
+                        ...anterior,
+                        esProrroga: e.target.checked,
+                        incapacidadAnteriorId: '',
+                      }))
+                    }
+                  />
+
+                  {' '}¿Esta incapacidad es una prórroga?
+                </label>
+
+                <small>
+                  Marca esta opción únicamente cuando el certificado
+                  médico indique que continúa una incapacidad anterior.
+                </small>
+              </div>
+            )}
+
+            {/* SELECTOR DE INCAPACIDAD ANTERIOR */}
+            {formulario.tipo === 'INCAPACIDAD' &&
+              formulario.esProrroga && (
+                <div className="campo campo-completo">
+                  <label htmlFor="incapacidadAnteriorId">
+                    Incapacidad anterior aprobada
+                  </label>
+
+                  {!formulario.empleadoId ? (
+                    <p>
+                      Primero selecciona el empleado.
+                    </p>
+                  ) : !formulario.fecha ? (
+                    <p>
+                      Selecciona la fecha de inicio de la prórroga
+                      para consultar las incapacidades anteriores válidas.
+                    </p>
+                  ) : incapacidadesAnterioresDisponibles.length === 0 ? (
+                    <p>
+                      No se encontraron incapacidades aprobadas
+                      que cumplan las condiciones de fecha para este empleado.
+                    </p>
+                  ) : (
+                    <select
+                      id="incapacidadAnteriorId"
+                      value={formulario.incapacidadAnteriorId}
+                      onChange={(e) =>
+                        setFormulario((anterior) => ({
+                          ...anterior,
+                          incapacidadAnteriorId: e.target.value,
+                        }))
+                      }
+                      required
+                    >
+                      <option value="">
+                        Selecciona la incapacidad anterior
+                      </option>
+
+                      {incapacidadesAnterioresDisponibles.map(
+                        (incapacidad) => (
+                          <option
+                            key={incapacidad.id}
+                            value={incapacidad.id}
+                          >
+                            Inicio: {formatearFecha(incapacidad.fecha)}
+                            {' - '}
+                            {incapacidad.cantidad} días
+                          </option>
+                        )
+                      )}
+                    </select>
+                  )}
+
+                  <small>
+                    La incapacidad anterior debe estar aprobada,
+                    pertenecer al mismo empleado y cumplir el intervalo
+                    máximo de 30 días establecido.
+                  </small>
+                </div>
+              )}
+
             <div className="campo campo-completo">
               <label htmlFor="observacion">
-                Observación
+                {formulario.tipo === 'BONIFICACION'
+                  ? 'Motivo de la bonificación'
+                  : formulario.tipo === 'DESCUENTO'
+                    ? 'Motivo del descuento'
+                    : 'Observación'}
               </label>
 
               <textarea
@@ -633,8 +915,15 @@ function Novedades() {
                 name="observacion"
                 value={formulario.observacion}
                 onChange={manejarCambio}
-                placeholder="Agrega una observación si es necesario"
+                placeholder={
+                  formulario.tipo === 'BONIFICACION'
+                    ? 'Describe el motivo de la bonificación'
+                    : formulario.tipo === 'DESCUENTO'
+                      ? 'Describe el motivo del descuento'
+                      : 'Agrega una observación si es necesario'
+                }
                 rows="3"
+                required={['BONIFICACION', 'DESCUENTO'].includes(formulario.tipo)}
               />
             </div>
           </div>
@@ -766,7 +1055,7 @@ function Novedades() {
                   <th>Categoría</th>
                   <th>Tipo</th>
                   <th>Fecha</th>
-                  <th>Cantidad</th>
+                  <th>Valor / cantidad</th>
                   <th>Estado</th>
                   <th>Observación</th>
                   <th>Acciones</th>
@@ -774,95 +1063,104 @@ function Novedades() {
               </thead>
 
               <tbody>
-                {novedadesFiltradas.map(
-                  (novedad) => (
-                    <tr key={novedad.id}>
+                {novedadesFiltradas.map((novedad) => (
+                  <tr key={novedad.id}>
 
-                      <td>
-                        {novedad.empleado
-                          ? `${novedad.empleado.nombres} ${novedad.empleado.apellidos}`
-                          : 'Empleado no disponible'}
-                      </td>
+                    <td>
+                      {novedad.empleado
+                        ? `${novedad.empleado.nombres} ${novedad.empleado.apellidos}`
+                        : 'Empleado no disponible'}
+                    </td>
 
-                      <td>
-                        {NOMBRES_CATEGORIAS[
-                          novedad.categoria
-                        ] || novedad.categoria}
-                      </td>
+                    <td>
+                      {NOMBRES_CATEGORIAS[novedad.categoria] ||
+                        novedad.categoria}
+                    </td>
 
-                      <td>
-                        {NOMBRES_TIPOS[
-                          novedad.tipo
-                        ] || novedad.tipo}
-                      </td>
+                    <td>
+                      {NOMBRES_TIPOS[novedad.tipo] ||
+                        novedad.tipo}
 
-                      <td>
-                        {formatearFecha(
-                          novedad.fecha
-                        )}
-                      </td>
+                      {novedad.esProrroga === true && (
+                        <small> (Prórroga)</small>
+                      )}
 
-                      <td>
-                        {novedad.cantidad ?? '-'}
-                      </td>
+                      {novedad.tipo === 'BONIFICACION' && (
+                        <small>
+                          {novedad.esSalarial === true
+                            ? 'Salarial'
+                            : novedad.esSalarial === false
+                              ? 'No salarial'
+                              : 'Sin clasificar'}
+                        </small>
+                      )}
+                    </td>
 
+                    <td>
+                      {formatearFecha(novedad.fecha)}
+                    </td>
 
-                        <td>
-                          <span
-                            className={`estado ${obtenerClaseEstado(
-                              novedad.estado
-                            )}`}
+                    <td>
+                      {['BONIFICACION', 'DESCUENTO'].includes(novedad.tipo)
+                        ? Number.isFinite(Number(novedad.cantidad))
+                          ? new Intl.NumberFormat('es-CO', {
+                              style: 'currency',
+                              currency: 'COP',
+                              maximumFractionDigits: 2,
+                            }).format(Number(novedad.cantidad))
+                          : '-'
+                        : novedad.cantidad ?? '-'}
+                    </td>
+
+                    <td>
+                      <span
+                        className={`estado ${obtenerClaseEstado(
+                          novedad.estado
+                        )}`}
+                      >
+                        {novedad.tipo === 'CALAMIDAD_FAMILIAR' &&
+                        novedad.estado === 'APROBADA'
+                          ? novedad.remunerada === true
+                            ? 'Aprobada - Remunerada'
+                            : 'Aprobada - No remunerada'
+                          : formatearEstado(novedad.estado)}
+                      </span>
+                    </td>
+
+                    <td>
+                      {novedad.observacion || '-'}
+                    </td>
+
+                    <td>
+                      {novedad.estado === 'PENDIENTE' ? (
+                        <div className="acciones-tabla">
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              manejarAprobar(novedad.id)
+                            }
                           >
-                            {novedad.tipo === 'CALAMIDAD_FAMILIAR' &&
-                            novedad.estado === 'APROBADA'
-                              ? novedad.remunerada === true
-                                ? 'Aprobada - Remunerada'
-                                : 'Aprobada - No remunerada'
-                              : formatearEstado(novedad.estado)}
-                          </span>
-                        </td>
+                            Aprobar
+                          </button>
 
+                          <button
+                            type="button"
+                            onClick={() =>
+                              manejarRechazar(novedad.id)
+                            }
+                          >
+                            Rechazar
+                          </button>
 
-                      <td>
-                        {novedad.observacion || '-'}
-                      </td>
+                        </div>
+                      ) : (
+                        <span>-</span>
+                      )}
+                    </td>
 
-                      <td>
-                        {novedad.estado ===
-                        'PENDIENTE' ? (
-                          <div className="acciones-tabla">
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                manejarAprobar(
-                                  novedad.id
-                                )
-                              }
-                            >
-                              Aprobar
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                manejarRechazar(
-                                  novedad.id
-                                )
-                              }
-                            >
-                              Rechazar
-                            </button>
-
-                          </div>
-                        ) : (
-                          <span>-</span>
-                        )}
-                      </td>
-
-                    </tr>
-                  )
-                )}
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

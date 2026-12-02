@@ -4,6 +4,7 @@ import {
   crearNomina,
   listarNominas,
   obtenerNomina,
+  obtenerHistorialNomina,
   actualizarNomina,
   cambiarEstadoNomina
 } from '../controllers/nomina.controller.js';
@@ -47,6 +48,15 @@ router.put(
   verificarToken,
   verificarRol('Administrador', 'Nómina'),
   actualizarNomina
+);
+
+// CONSULTAR HISTORIAL DE NÓMINA
+// Administrador, Nómina y Contador
+router.get(
+  '/:id/historial',
+  verificarToken,
+  verificarRol('Administrador', 'Nómina', 'Contador'),
+  obtenerHistorialNomina
 );
 
 // CAMBIAR ESTADO

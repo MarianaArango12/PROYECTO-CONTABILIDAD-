@@ -209,6 +209,12 @@ export async function listarEmpleados(req, res) {
   } catch (error) {
     console.error(error);
 
+    if (error.message === 'ASIGNACION_POSTERIOR_RETIRO') {
+      return res.status(400).json({
+        error: 'No se puede retirar al empleado porque tiene una asignación que comienza después de la fecha de salida.'
+      });
+    }
+
     return res.status(500).json({
       error: 'Error al listar empleados'
     });
@@ -486,6 +492,7 @@ Registramos:
 El historial del empleado permanece en la base de datos.
 */
 
+
 export async function cambiarEstadoEmpleado(req, res) {
   try {
     const { id } = req.params;
@@ -503,10 +510,6 @@ export async function cambiarEstadoEmpleado(req, res) {
         error: 'El usuario no tiene una empresa asociada'
       });
     }
-
-    // ============================
-    // VALIDAR DATOS DEL RETIRO
-    // ============================
 
     if (!fechaSalida) {
       return res.status(400).json({
@@ -528,10 +531,6 @@ export async function cambiarEstadoEmpleado(req, res) {
       });
     }
 
-    // ============================
-    // VALIDAR EMPLEADO
-    // ============================
-
     const empleadoExiste = await prisma.empleado.findFirst({
       where: {
         id,
@@ -545,19 +544,11 @@ export async function cambiarEstadoEmpleado(req, res) {
       });
     }
 
-    // ============================
-    // VALIDAR ESTADO ACTUAL
-    // ============================
-
     if (!empleadoExiste.activo) {
       return res.status(400).json({
         error: 'El empleado ya se encuentra retirado'
       });
     }
-
-    // ============================
-    // VALIDAR FECHA DE SALIDA
-    // ============================
 
     const fechaIngreso = new Date(empleadoExiste.fechaIngreso);
 
@@ -568,63 +559,102 @@ export async function cambiarEstadoEmpleado(req, res) {
       });
     }
 
-    // ============================
-    // RETIRAR EMPLEADO
-    // ============================
-
-    const empleado = await prisma.empleado.update({
-      where: {
-        id
-      },
-
-      data: {
-        fechaSalida: fechaSalidaLimpia,
-        motivoSalida: String(motivoSalida).trim(),
-        observacionSalida: observacionSalida
-          ? String(observacionSalida).trim()
-          : null,
-        activo: false
-      },
-
-      select: {
-        id: true,
-        nombres: true,
-        apellidos: true,
-        documento: true,
-        salarioBase: true,
-        fechaIngreso: true,
-        fechaSalida: true,
-        motivoSalida: true,
-        observacionSalida: true,
-        activo: true,
-        cargoId: true,
-
-        cargoCatalogo: {
-          select: {
-            id: true,
-            nombre: true,
-            descripcion: true,
-            activo: true
-          }
+    const resultado = await prisma.$transaction(async (tx) => {
+      const asignacionesActivas = await tx.asignacionObra.findMany({
+        where: {
+          empleadoId: id,
+          estado: 'ACTIVA'
         },
+        orderBy: {
+          fechaInicio: 'asc'
+        }
+      });
 
-        empresa: {
-          select: {
-            id: true,
-            nit: true,
-            razonSocial: true
-          }
+      const asignacionFutura = asignacionesActivas.find(
+        (asignacion) => asignacion.fechaInicio > fechaSalidaLimpia
+      );
+
+      if (asignacionFutura) {
+        throw new Error('ASIGNACION_POSTERIOR_RETIRO');
+      }
+
+      for (const asignacion of asignacionesActivas) {
+        if (asignacion.fechaInicio <= fechaSalidaLimpia) {
+          const fechaFin = asignacion.fechaFin &&
+            asignacion.fechaFin < fechaSalidaLimpia
+              ? asignacion.fechaFin
+              : fechaSalidaLimpia;
+
+          await tx.asignacionObra.update({
+            where: {
+              id: asignacion.id
+            },
+            data: {
+              fechaFin,
+              estado: 'FINALIZADA'
+            }
+          });
         }
       }
+
+      return tx.empleado.update({
+        where: {
+          id
+        },
+        data: {
+          fechaSalida: fechaSalidaLimpia,
+          motivoSalida: String(motivoSalida).trim(),
+          observacionSalida: observacionSalida
+            ? String(observacionSalida).trim()
+            : null,
+          activo: false
+        },
+        select: {
+          id: true,
+          nombres: true,
+          apellidos: true,
+          documento: true,
+          salarioBase: true,
+          fechaIngreso: true,
+          fechaSalida: true,
+          motivoSalida: true,
+          observacionSalida: true,
+          activo: true,
+          cargoId: true,
+
+          cargoCatalogo: {
+            select: {
+              id: true,
+              nombre: true,
+              descripcion: true,
+              activo: true
+            }
+          },
+
+          empresa: {
+            select: {
+              id: true,
+              nit: true,
+              razonSocial: true
+            }
+          }
+        }
+      });
     });
 
     return res.json({
-      mensaje: 'Empleado retirado correctamente',
-      empleado
+      mensaje: 'Empleado retirado correctamente y asignación cerrada',
+      empleado: resultado
     });
 
   } catch (error) {
     console.error(error);
+
+    if (error.message === 'ASIGNACION_POSTERIOR_RETIRO') {
+      return res.status(400).json({
+        error: 'No se puede retirar al empleado porque tiene una asignación que inicia después de la fecha de salida'
+      });
+    }
 
     if (error.code === 'P2025') {
       return res.status(404).json({
@@ -637,3 +667,4 @@ export async function cambiarEstadoEmpleado(req, res) {
     });
   }
 }
+    

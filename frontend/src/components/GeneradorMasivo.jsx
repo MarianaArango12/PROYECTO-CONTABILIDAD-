@@ -37,6 +37,12 @@ function nombreEmpleado(e) {
   return completo || e.nombreCompleto || e.nombre || 'Sin nombre'
 }
 
+function fechaColombiana(fecha) {
+  if (!fecha) return '—'
+  const [anio, mes, dia] = String(fecha).slice(0, 10).split('-')
+  return `${dia}/${mes}/${anio}`
+}
+
 function GeneradorMasivoInterno({ empleados = [], turnos = [], onGuardado }) {
   const [mes, setMes] = useState('')
   const [desde, setDesde] = useState('')
@@ -45,10 +51,12 @@ function GeneradorMasivoInterno({ empleados = [], turnos = [], onGuardado }) {
   const [obras, setObras] = useState([])
   const [obraId, setObraId] = useState('')
 
-  const [turnoBase, setTurnoBase] = useState('')
+  const [turnoDia, setTurnoDia] = useState('')
+  const [turnoNoche, setTurnoNoche] = useState('')
   const [diasTrabajo, setDiasTrabajo] = useState(4)
   const [diasDescanso, setDiasDescanso] = useState(2)
   const [ciclo, setCiclo] = useState([]) // valores: 'DESC' o id de turno
+  const [usarConfiguracionGuardada, setUsarConfiguracionGuardada] = useState(true)
 
   const [escalonar, setEscalonar] = useState(false)
   const [reemplazar, setReemplazar] = useState(false)
@@ -71,7 +79,7 @@ function GeneradorMasivoInterno({ empleados = [], turnos = [], onGuardado }) {
   // Si cambia cualquier dato, la vista previa anterior deja de ser válida.
   useEffect(() => {
     setVista(null)
-  }, [desde, hasta, obraId, ciclo, escalonar, reemplazar, seleccion])
+  }, [desde, hasta, obraId, ciclo, escalonar, reemplazar, seleccion, usarConfiguracionGuardada])
 
   const turnosActivos = useMemo(
     () =>
@@ -79,6 +87,16 @@ function GeneradorMasivoInterno({ empleados = [], turnos = [], onGuardado }) {
         (t) => t.activo !== false && String(t.nombre).trim().toLowerCase() !== 'descanso'
       ),
     [turnos]
+  )
+
+  const turnosDia = useMemo(
+    () => turnosActivos.filter((t) => String(t.tipo).toUpperCase() === 'DIA'),
+    [turnosActivos]
+  )
+
+  const turnosNoche = useMemo(
+    () => turnosActivos.filter((t) => String(t.tipo).toUpperCase() === 'NOCHE'),
+    [turnosActivos]
   )
 
   const turnoPorId = useMemo(() => new Map(turnos.map((t) => [t.id, t])), [turnos])
@@ -110,17 +128,43 @@ function GeneradorMasivoInterno({ empleados = [], turnos = [], onGuardado }) {
 
   function armarCiclo() {
     setError('')
+
     const dt = Number(diasTrabajo)
     const dd = Number(diasDescanso)
-    if (!turnoBase) return setError('Seleccione el turno para armar el ciclo')
+
+    if (!turnoDia || !turnoNoche) {
+      return setError('Seleccione el turno de día y el turno de noche')
+    }
+
     if (!Number.isInteger(dt) || dt < 1 || !Number.isInteger(dd) || dd < 0) {
       return setError('Los días de trabajo deben ser mayores que 0 y los de descanso no pueden ser negativos')
     }
-    setCiclo([...Array(dt).fill(turnoBase), ...Array(dd).fill('DESC')])
+
+    const nuevoCiclo = []
+
+    for (let i = 0; i < dt; i++) {
+      nuevoCiclo.push(turnoDia)
+    }
+
+    for (let i = 0; i < dd; i++) {
+      nuevoCiclo.push('DESC')
+    }
+
+    for (let i = 0; i < dt; i++) {
+      nuevoCiclo.push(turnoNoche)
+    }
+
+    for (let i = 0; i < dd; i++) {
+      nuevoCiclo.push('DESC')
+    }
+
+    setCiclo(nuevoCiclo)
   }
 
   function cambiarPosicion(indice, valor) {
-    setCiclo((actual) => actual.map((v, i) => (i === indice ? valor : v)))
+    setCiclo((actual) =>
+      actual.map((v, i) => (i === indice ? valor : v))
+    )
   }
 
   function quitarPosicion(indice) {
@@ -131,14 +175,7 @@ function GeneradorMasivoInterno({ empleados = [], turnos = [], onGuardado }) {
     setCiclo((actual) => [...actual, 'DESC'])
   }
 
-  function alternar(id) {
-    setSeleccion((actual) => {
-      const nuevo = new Set(actual)
-      nuevo.has(id) ? nuevo.delete(id) : nuevo.add(id)
-      return nuevo
-    })
-  }
-
+  
   function seleccionarVisibles() {
     setSeleccion((actual) => {
       const nuevo = new Set(actual)
@@ -151,11 +188,17 @@ function GeneradorMasivoInterno({ empleados = [], turnos = [], onGuardado }) {
     setSeleccion(new Set())
   }
 
-  function validar() {
+ function validar() {
     if (!desde || !hasta) throw new Error('Defina el período (desde y hasta)')
     if (hasta < desde) throw new Error('La fecha final no puede ser menor que la inicial')
-    if (ciclo.length === 0) throw new Error('Arme el ciclo de turnos')
-    if (!ciclo.some((v) => v !== 'DESC')) throw new Error('El ciclo debe tener al menos un día de trabajo')
+
+    if (!usarConfiguracionGuardada) {
+      if (ciclo.length === 0) throw new Error('Arme el ciclo de turnos')
+      if (!ciclo.some((v) => v !== 'DESC')) {
+        throw new Error('El ciclo debe tener al menos un día de trabajo')
+      }
+    }
+
     if (seleccion.size === 0) throw new Error('Seleccione al menos un empleado')
   }
 
@@ -170,8 +213,8 @@ function GeneradorMasivoInterno({ empleados = [], turnos = [], onGuardado }) {
         desde,
         hasta,
         ...(obraId ? { obraId } : {}),
-        ciclo,
-        escalonar,
+        ...(!usarConfiguracionGuardada ? { ciclo } : {}),
+        escalonar: !usarConfiguracionGuardada && escalonar,
         reemplazar,
         vistaPrevia,
         asignaciones: [...seleccion].map((empleadoId) => ({ empleadoId })),
@@ -249,21 +292,75 @@ function GeneradorMasivoInterno({ empleados = [], turnos = [], onGuardado }) {
 
       {/* 2. CICLO */}
       <h6 className="mb-2">2. Ciclo de turnos</h6>
+      <div className="mb-3">
+        <div className="form-check">
+          <input
+            id="gm-configuracion-guardada"
+            type="radio"
+            name="gm-modo"
+            className="form-check-input"
+            checked={usarConfiguracionGuardada}
+            onChange={() => setUsarConfiguracionGuardada(true)}
+          />
+          <label htmlFor="gm-configuracion-guardada" className="form-check-label">
+            Usar configuración individual guardada
+          </label>
+        </div>
+
+        <div className="form-check">
+          <input
+            id="gm-ciclo-manual"
+            type="radio"
+            name="gm-modo"
+            className="form-check-input"
+            checked={!usarConfiguracionGuardada}
+            onChange={() => setUsarConfiguracionGuardada(false)}
+          />
+          <label htmlFor="gm-ciclo-manual" className="form-check-label">
+            Crear un ciclo manual
+          </label>
+        </div>
+
+        {usarConfiguracionGuardada && (
+          <small className="text-muted d-block mt-2">
+            Se utilizará la configuración individual vigente de cada empleado.
+            Los días sin configuración se reportarán como omitidos.
+          </small>
+        )}
+      </div>
+      {!usarConfiguracionGuardada && (
+        <>
       <div className="row g-3 mb-2">
-        <div className="col-md-4">
-          <label className="form-label">Turno base</label>
-          <select className="form-select" value={turnoBase} onChange={(e) => setTurnoBase(e.target.value)}>
-            <option value="">Seleccionar turno</option>
-            {turnosActivos.map((t) => (
+        <div className="col-md-3">
+          <label className="form-label">Turno de día</label>
+          <select
+            className="form-select"
+            value={turnoDia}
+            onChange={(e) => setTurnoDia(e.target.value)}
+          >
+            <option value="">Seleccionar turno de día</option>
+            {turnosDia.map((t) => (
               <option key={t.id} value={t.id}>
                 {etiquetaTurno(t)}
               </option>
             ))}
           </select>
         </div>
-        <div className="col-md-2">
-          <label className="form-label">Días trabajo</label>
-          <input type="number" min="1" className="form-control" value={diasTrabajo} onChange={(e) => setDiasTrabajo(e.target.value)} />
+
+        <div className="col-md-3">
+          <label className="form-label">Turno de noche</label>
+          <select
+            className="form-select"
+            value={turnoNoche}
+            onChange={(e) => setTurnoNoche(e.target.value)}
+          >
+            <option value="">Seleccionar turno de noche</option>
+            {turnosNoche.map((t) => (
+              <option key={t.id} value={t.id}>
+                {etiquetaTurno(t)}
+              </option>
+            ))}
+          </select>
         </div>
         <div className="col-md-2">
           <label className="form-label">Días descanso</label>
@@ -277,44 +374,61 @@ function GeneradorMasivoInterno({ empleados = [], turnos = [], onGuardado }) {
       </div>
 
       {ciclo.length > 0 && (
-        <div className="mb-4">
-          <small className="text-muted d-block mb-2">
-            Puedes cambiar cualquier posición (por ejemplo, alternar día y noche) o agregar y quitar días.
-          </small>
-          <div className="d-flex flex-wrap gap-2 align-items-start">
-            {ciclo.map((valor, i) => (
-              <div key={i} className="border rounded p-2" style={{ minWidth: 150 }}>
-                <div className="small text-muted mb-1 d-flex justify-content-between">
-                  <span>Día {i + 1}</span>
-                  <button type="button" className="btn btn-link btn-sm text-danger p-0" onClick={() => quitarPosicion(i)}>
-                    quitar
-                  </button>
+          <div className="mb-4">
+            <small className="text-muted d-block mb-2">
+              Puedes cambiar cualquier posición (por ejemplo, alternar día y noche) o agregar y quitar días.
+            </small>
+            <div className="d-flex flex-wrap gap-2 align-items-start">
+              {ciclo.map((valor, i) => (
+                <div key={i} className="border rounded p-2" style={{ minWidth: 150 }}>
+                  <div className="small text-muted mb-1 d-flex justify-content-between">
+                    <span>Día {i + 1}</span>
+                    <button type="button" className="btn btn-link btn-sm text-danger p-0" onClick={() => quitarPosicion(i)}>
+                      quitar
+                    </button>
+                  </div>
+                  <select className="form-select form-select-sm" value={valor} onChange={(e) => cambiarPosicion(i, e.target.value)}>
+                    <option value="DESC">DESCANSO</option>
+                    {turnosActivos.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {etiquetaTurno(t)}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <select className="form-select form-select-sm" value={valor} onChange={(e) => cambiarPosicion(i, e.target.value)}>
-                  <option value="DESC">DESCANSO</option>
-                  {turnosActivos.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {etiquetaTurno(t)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ))}
-            <button type="button" className="btn btn-outline-secondary btn-sm align-self-center" onClick={agregarPosicion}>
-              + día
-            </button>
+              ))}
+              <button type="button" className="btn btn-outline-secondary btn-sm align-self-center" onClick={agregarPosicion}>
+                + día
+              </button>
+            </div>
           </div>
+          )}
+        </>
+      )}
+
+      {!usarConfiguracionGuardada && (
+        <div className="form-check mb-1">
+          <input
+            id="gm-escalonar"
+            type="checkbox"
+            className="form-check-input"
+            checked={escalonar}
+            onChange={(e) => setEscalonar(e.target.checked)}
+          />
+          <label htmlFor="gm-escalonar" className="form-check-label">
+            Escalonar ciclos entre empleados (cada empleado inicia en una posición diferente)
+          </label>
         </div>
       )}
 
-      <div className="form-check mb-1">
-        <input id="gm-escalonar" type="checkbox" className="form-check-input" checked={escalonar} onChange={(e) => setEscalonar(e.target.checked)} />
-        <label htmlFor="gm-escalonar" className="form-check-label">
-          Escalonar descansos (cada empleado empieza en una posición distinta del ciclo)
-        </label>
-      </div>
       <div className="form-check mb-4">
-        <input id="gm-reemplazar" type="checkbox" className="form-check-input" checked={reemplazar} onChange={(e) => setReemplazar(e.target.checked)} />
+        <input
+          id="gm-reemplazar"
+          type="checkbox"
+          className="form-check-input"
+          checked={reemplazar}
+          onChange={(e) => setReemplazar(e.target.checked)}
+        />
         <label htmlFor="gm-reemplazar" className="form-check-label">
           Reemplazar programaciones en estado PROGRAMADO dentro del período (las cumplidas o con cambios no se tocan)
         </label>
@@ -447,6 +561,47 @@ function GeneradorMasivoInterno({ empleados = [], turnos = [], onGuardado }) {
               </tbody>
             </table>
           </div>
+           {info.detalle?.length > 0 && (
+              <div className="mt-4">
+                <h6 className="mb-2">Detalle de programación por fecha</h6>
+
+                  <div
+                    className="table-responsive"
+                    style={{ maxHeight: 400, overflowY: 'auto' }}
+                  >
+                    <table className="table table-sm table-bordered align-middle mb-0">
+                      <thead className="table-light">
+                        <tr>
+                          <th>Fecha</th>
+                          <th>Empleado</th>
+                          <th>Tipo</th>
+                          <th>Turno</th>
+                          <th>Horario</th>
+                          <th className="text-end">Horas</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {info.detalle.map((d, i) => (
+                          <tr key={`${d.empleadoId}-${d.fecha}-${i}`}>
+                            <td>{fechaColombiana(d.fecha)}</td>
+                            <td>
+                              {nombreEmpleado(empleadoPorId.get(d.empleadoId))}
+                            </td>
+                            <td>{d.tipoProgramacion}</td>
+                            <td>{d.turno}</td>
+                            <td>
+                              {d.horaEntrada && d.horaSalida
+                                ? `${d.horaEntrada} - ${d.horaSalida}`
+                                : '—'}
+                            </td>
+                            <td className="text-end">{d.horasProgramadas}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}          
         </div>
       )}
     </div>

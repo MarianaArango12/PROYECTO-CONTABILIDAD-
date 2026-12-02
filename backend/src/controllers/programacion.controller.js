@@ -19,6 +19,36 @@ const SELECT_TURNO = {
   activo: true
 };
 
+// Comprobar si una fecha está protegida por una nómina cerrada.
+async function obtenerNominaCerrada(empleadoId, fecha) {
+  const inicioDia = new Date(fecha);
+  inicioDia.setUTCHours(0, 0, 0, 0);
+
+  const finDia = new Date(fecha);
+  finDia.setUTCHours(23, 59, 59, 999);
+
+  return prisma.nomina.findFirst({
+    where: {
+      empleadoId,
+      estado: {
+        in: ['CALCULADA', 'APROBADA', 'PAGADA']
+      },
+      periodoInicio: {
+        lte: finDia
+      },
+      periodoFin: {
+        gte: inicioDia
+      }
+    },
+    select: {
+      id: true,
+      estado: true,
+      periodoInicio: true,
+      periodoFin: true
+    }
+  });
+}
+
 // El descanso no es un horario de trabajo.
 // turnoId es obligatorio en la BD, así que se usa
 // un turno interno "Descanso" con 0 horas.
@@ -115,6 +145,18 @@ export async function crearProgramacion(req, res) {
     if (!empleado.activo) {
       return res.status(400).json({
         error: 'No se puede programar un empleado inactivo'
+      });
+    }
+
+      // Impedir crear programaciones dentro de nóminas cerradas.
+    const nominaCerrada = await obtenerNominaCerrada(
+      empleadoId,
+      fechaProgramacion
+    );
+
+    if (nominaCerrada) {
+      return res.status(409).json({
+        error: `No se puede crear la programación porque el empleado tiene una nómina ${nominaCerrada.estado} que incluye esa fecha.`
       });
     }
 
@@ -331,6 +373,23 @@ export async function actualizarProgramacion(req, res) {
       });
     }
 
+    // Solo se pueden editar programaciones pendientes.
+    if (programacionActual.estado !== 'PROGRAMADO') {
+      return res.status(409).json({
+        error: `No se puede editar una programación en estado ${programacionActual.estado}. Para corregirla se requiere un procedimiento controlado.`
+      });
+    }
+
+    // El estado se modifica únicamente mediante la ruta PATCH.
+    if (
+      estado !== undefined &&
+      estado !== programacionActual.estado
+    ) {
+      return res.status(409).json({
+        error: 'El estado debe modificarse mediante la acción correspondiente.'
+      });
+    }
+
     // Verificar turno si se está cambiando.
     if (turnoId) {
       const turno = await prisma.turno.findUnique({
@@ -351,6 +410,22 @@ export async function actualizarProgramacion(req, res) {
         });
       }
     }
+
+    //Validar estado si se esta modificando 
+      if (
+        estado !== undefined &&
+        ![
+          'PROGRAMADO',
+          'CUMPLIDO',
+          'CAMBIO',
+          'AUSENCIA',
+          'CANCELADO'
+        ].includes(estado)
+      ) {
+        return res.status(400).json({
+          error: 'Estado de programación no válido'
+        });
+      }
 
     // Mantener fecha actual si no se envía una nueva.
     let nuevaFecha = programacionActual.fecha;
@@ -390,6 +465,35 @@ export async function actualizarProgramacion(req, res) {
       if (otraProgramacion) {
         return res.status(409).json({
           error: 'El empleado ya tiene una programación para esa fecha'
+        });
+      }
+    }
+
+
+    // Proteger la fecha original y la nueva frente a nóminas cerradas.
+    const nominaFechaOriginal = await obtenerNominaCerrada(
+      programacionActual.empleadoId,
+      programacionActual.fecha
+    );
+
+    if (nominaFechaOriginal) {
+      return res.status(409).json({
+        error: `No se puede modificar esta programación porque su fecha pertenece a una nómina ${nominaFechaOriginal.estado}.`
+      });
+    }
+
+    const mismaFecha =
+      nuevaFecha.getTime() === programacionActual.fecha.getTime();
+
+    if (!mismaFecha) {
+      const nominaFechaNueva = await obtenerNominaCerrada(
+        programacionActual.empleadoId,
+        nuevaFecha
+      );
+
+      if (nominaFechaNueva) {
+        return res.status(409).json({
+          error: `No se puede trasladar la programación porque la nueva fecha pertenece a una nómina ${nominaFechaNueva.estado}.`
         });
       }
     }
@@ -531,6 +635,47 @@ export async function cambiarEstadoProgramacion(req, res) {
       });
     }
 
+    // Buscar la programación antes de cambiar su estado.
+    const programacionActual =
+      await prisma.programacion.findUnique({
+        where: { id }
+      });
+
+    if (!programacionActual) {
+      return res.status(404).json({
+        error: 'Programación no encontrada'
+      });
+    }
+
+    // Solo se permite cambiar el estado de una programación pendiente.
+    if (programacionActual.estado !== 'PROGRAMADO') {
+      return res.status(409).json({
+        error: `No se puede cambiar el estado de una programación que ya está en ${programacionActual.estado}.`
+      });
+    }
+
+    // No permitir marcar como PROGRAMADO mediante esta ruta.
+    if (estado === 'PROGRAMADO') {
+      return res.status(409).json({
+        error: 'No se puede regresar una programación a PROGRAMADO mediante esta acción.'
+      });
+    }
+
+    // Permitir CUMPLIDO en nómina APROBADA; conservar los demás bloqueos.
+    const nominaCerrada = await obtenerNominaCerrada(
+      programacionActual.empleadoId,
+      programacionActual.fecha
+    );
+
+    if (
+      nominaCerrada &&
+      !(estado === 'CUMPLIDO' && nominaCerrada.estado === 'APROBADA')
+    ) {
+      return res.status(409).json({
+        error: `No se puede cambiar el estado porque la fecha pertenece a una nómina ${nominaCerrada.estado}.`
+      });
+    }
+
     const programacion =
       await prisma.programacion.update({
         where: {
@@ -584,27 +729,22 @@ export async function eliminarProgramacion(req, res) {
       });
     }
 
-    // Comprobar si existe una nómina activa para ese empleado
-    // cuyo período incluya la fecha de la programación.
-    const inicioDia = new Date(programacion.fecha);
-    inicioDia.setUTCHours(0, 0, 0, 0);
-
-    const finDia = new Date(programacion.fecha);
-    finDia.setUTCHours(23, 59, 59, 999);
-
-    const nominaRelacionada = await prisma.nomina.findFirst({
-      where: {
-        empleadoId: programacion.empleadoId,
-        estado: { not: 'ANULADA' },
-        estado: { in: ['APROBADA', 'PAGADA'] },
-        periodoFin: { gte: inicioDia }
-      }
-    });
-
-    if (nominaRelacionada) {
+    // Solo se pueden eliminar programaciones pendientes.
+    if (programacion.estado !== 'PROGRAMADO') {
       return res.status(409).json({
-        error:
-          'No se puede eliminar esta programación porque el empleado tiene una nómina no anulada que incluye esa fecha. Anule o revise la nómina antes de continuar.'
+        error: `No se puede eliminar una programación en estado ${programacion.estado}.`
+      });
+    }
+
+    // Comprobar si la fecha pertenece a una nómina cerrada.
+    const nominaRelacionada = await obtenerNominaCerrada(
+      programacion.empleadoId,
+      programacion.fecha
+    );
+
+      if (nominaRelacionada) {
+      return res.status(409).json({
+        error: `No se puede eliminar esta programación porque la fecha pertenece a una nómina ${nominaRelacionada.estado}.`
       });
     }
 
@@ -914,11 +1054,44 @@ export async function generarProgramaciones(req, res) {
       ? await obtenerOCrearTurnoDescanso()
       : null;
 
+        // CONSULTAR NÓMINAS CERRADAS DEL RANGO
+    const finRango = new Date(fin);
+    finRango.setUTCHours(23, 59, 59, 999);
+
+    const nominasCerradas = await prisma.nomina.findMany({
+      where: {
+        estado: {
+        in: ['CALCULADA', 'APROBADA', 'PAGADA']
+      },
+        periodoInicio: {
+          lte: finRango
+        },
+        periodoFin: {
+          gte: inicio
+        }
+      },
+      select: {
+        periodoInicio: true,
+        periodoFin: true
+      }
+    });
+
+    const periodosProtegidos = nominasCerradas.map((nomina) => {
+      const inicioPeriodo = new Date(nomina.periodoInicio);
+      inicioPeriodo.setUTCHours(0, 0, 0, 0);
+
+      const finPeriodo = new Date(nomina.periodoFin);
+      finPeriodo.setUTCHours(0, 0, 0, 0);
+
+      return {
+        inicio: inicioPeriodo.getTime(),
+        fin: finPeriodo.getTime()
+      };
+    });
+
     // CONSTRUIR PROGRAMACIONES
-
     const filas = [];
-    
-
+    let omitidasPorNominaCerrada = 0;
 
     for (let i = 0; i < dias; i++) {
       const indicePatron =
@@ -938,76 +1111,54 @@ export async function generarProgramaciones(req, res) {
         ? turnoDescanso
         : turnoPorId[diaPatron.turnoId];
 
-      const fecha =
-        new Date(
-          inicio.getTime() +
-          i * 86400000
-        );
+      const fecha = new Date(
+        inicio.getTime() + i * 86400000
+      );
+
+      // Saltar fechas pertenecientes a nóminas cerradas.
+      const fechaProtegida = periodosProtegidos.some(
+        (periodo) =>
+          fecha.getTime() >= periodo.inicio &&
+          fecha.getTime() <= periodo.fin
+      );
+
+      if (fechaProtegida) {
+        omitidasPorNominaCerrada++;
+        continue;
+      }
 
       filas.push({
         empleadoId,
-
-        turnoId:
-          turno.id,
-
-        obraId:
-          obraId ?? null,
-
+        turnoId: turno.id,
+        obraId: obraId ?? null,
         fecha,
-
-        tipoProgramacion:
-          diaPatron.tipo,
-
-        horaEntrada:
-          esDescanso
-            ? null
-            : turno.horaEntrada,
-
-        horaSalida:
-          esDescanso
-            ? null
-            : turno.horaSalida,
-
-        horasProgramadas:
-          esDescanso
-            ? 0
-            : turno.horasProgramadas,
-
-        estado:
-          esDescanso
-            ? 'PROGRAMADO'
-            : estado,
-
-        observacion:
-          diaPatron.observacion ??
-          null
+        tipoProgramacion: diaPatron.tipo,
+        horaEntrada: esDescanso ? null : turno.horaEntrada,
+        horaSalida: esDescanso ? null : turno.horaSalida,
+        horasProgramadas: esDescanso ? 0 : turno.horasProgramadas,
+        estado: esDescanso ? 'PROGRAMADO' : estado,
+        observacion: diaPatron.observacion ?? null
       });
     }
 
-    // CREAR SIN DUPLICAR PROGRAMACIONES EXISTENTES
+    // CREAR SIN DUPLICAR PROGRAMACIONES EXISTENTES.
+    const resultado = await prisma.programacion.createMany({
+      data: filas,
+      skipDuplicates: true
+    });
 
-    const resultado =
-      await prisma.programacion.createMany({
-        data: filas,
-        skipDuplicates: true
-      });
+    const omitidasPorDuplicado =
+      filas.length - resultado.count;
 
     return res.status(201).json({
-      mensaje:
-        'Programación generada correctamente',
-
-      totalDias:
-        filas.length,
-
-      creadas:
-        resultado.count,
-
+      mensaje: 'Programación generada correctamente',
+      totalDias: dias,
+      creadas: resultado.count,
       omitidas:
-        filas.length - resultado.count
+        omitidasPorNominaCerrada + omitidasPorDuplicado,
+      omitidasPorNominaCerrada,
+      omitidasPorDuplicado
     });
-    
-
-
 
   } catch (error) {
     console.error(

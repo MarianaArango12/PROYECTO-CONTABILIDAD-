@@ -7,6 +7,7 @@ import {
   obtenerNominas,
   obtenerNomina,
   crearNomina,
+  cambiarEstadoNomina,
 } from '../services/nomina.service.js';
 
 
@@ -131,6 +132,9 @@ export default function Nomina() {
     useState(true);
 
   const [calculando, setCalculando] =
+    useState(false);
+
+  const [cambiandoEstado, setCambiandoEstado] =
     useState(false);
 
   const [error, setError] =
@@ -351,22 +355,65 @@ export default function Nomina() {
       normalizarPeriodo(inicio, fin);
 
     return nominas.filter(nomina => {
+      if (nomina.empleadoId !== empleadoId) {
+        return false;
+      }
+
       const periodoNomina =
         normalizarPeriodo(
           nomina.periodoInicio,
           nomina.periodoFin
         );
 
+      if (
+        !periodoNomina.inicio ||
+        !periodoNomina.fin ||
+        !periodoBuscado.inicio ||
+        !periodoBuscado.fin
+      ) {
+        return false;
+      }
 
       return (
-        nomina.empleadoId === empleadoId &&
-        periodoNomina.inicio === periodoBuscado.inicio &&
-        periodoNomina.fin === periodoBuscado.fin
+        periodoNomina.inicio <= periodoBuscado.fin &&
+        periodoNomina.fin >= periodoBuscado.inicio
       );
     });
   }
 
+  function clasificarNominasPeriodo(
+    nominasEncontradas,
+    inicio,
+    fin
+  ) {
+    const periodoBuscado =
+      normalizarPeriodo(inicio, fin);
 
+    const nominasExactas = [];
+    const nominasSuperpuestas = [];
+
+    nominasEncontradas.forEach(nomina => {
+      const periodoNomina =
+        normalizarPeriodo(
+          nomina.periodoInicio,
+          nomina.periodoFin
+        );
+
+      if (
+        periodoNomina.inicio === periodoBuscado.inicio &&
+        periodoNomina.fin === periodoBuscado.fin
+      ) {
+        nominasExactas.push(nomina);
+      } else {
+        nominasSuperpuestas.push(nomina);
+      }
+    });
+
+    return {
+      nominasExactas,
+      nominasSuperpuestas
+    };
+  }
   // ====================================================
   // CONSULTAR PERIODO
   // ====================================================
@@ -496,18 +543,30 @@ export default function Nomina() {
       setNominaExistente(null);
       setNominasDuplicadas([]);
 
-      if (nominasEncontradas.length > 1) {
+      const {
+        nominasExactas,
+        nominasSuperpuestas
+      } = clasificarNominasPeriodo(
+        nominasEncontradas,
+        periodoInicio,
+        periodoFin
+      );
+
+      if (
+        nominasSuperpuestas.length > 0 ||
+        nominasExactas.length > 1
+      ) {
         setNominasDuplicadas(nominasEncontradas);
 
         setError(
-          'Se encontraron varias nóminas para esta quincena. No calcule ni recalcule hasta revisar los registros duplicados.'
+          'Se encontraron nóminas con períodos superpuestos. No calcule ni recalcule hasta revisar los registros.'
         );
 
         setMensaje('');
 
-      } else if (nominasEncontradas.length === 1) {
+      } else if (nominasExactas.length === 1) {
         const nominaCompleta = await obtenerNomina(
-          nominasEncontradas[0].id
+          nominasExactas[0].id
         );
 
         setNominaExistente(nominaCompleta);
@@ -591,23 +650,46 @@ export default function Nomina() {
         periodoFin
       );
 
-    if (nominasEncontradas.length > 1) {
+    const {
+      nominasExactas,
+      nominasSuperpuestas
+    } = clasificarNominasPeriodo(
+      nominasEncontradas,
+      periodoInicio,
+      periodoFin
+    );
+
+    if (
+      nominasSuperpuestas.length > 0 ||
+      nominasExactas.length > 1
+    ) {
       setNominaExistente(null);
       setNominasDuplicadas(nominasEncontradas);
 
       setError(
-        'Existen varias nóminas para esta quincena. No se puede calcular hasta revisar los duplicados.'
+        'Existen nóminas con períodos superpuestos. No se puede calcular hasta revisar los registros.'
       );
 
       return;
     }
 
-    if (nominasEncontradas.length === 1) {
-      setNominaExistente(nominasEncontradas[0]);
+    if (nominasExactas.length === 1) {
+      try {
+        const nominaCompleta = await obtenerNomina(
+          nominasExactas[0].id
+        );
 
-      setError(
-        'Este período ya tiene una nómina calculada.'
-      );
+        setNominaExistente(nominaCompleta);
+
+        setError(
+          'Este período ya tiene una nómina calculada.'
+        );
+      } catch (error) {
+        setError(
+          error.message ||
+          'No se pudo consultar el detalle de la nómina.'
+        );
+      }
 
       return;
     }
@@ -674,7 +756,6 @@ export default function Nomina() {
   }
 
 
-
   // ====================================================
   // RECALCULAR NÓMINA EXISTENTE
   // ====================================================
@@ -684,13 +765,6 @@ export default function Nomina() {
     setError('');
     setMensaje('');
 
-    if (nominasDuplicadas.length > 1) {
-      setError(
-        'No se puede recalcular porque existen varias nóminas para esta quincena.'
-      );
-
-      return;
-    }
 
     if (!nominaExistente?.id) {
 
@@ -700,6 +774,28 @@ export default function Nomina() {
 
       return;
     }
+
+    const otrasNominasSuperpuestas =
+      buscarNominasExistentes(
+        nominaExistente.empleadoId,
+        nominaExistente.periodoInicio,
+        nominaExistente.periodoFin
+      ).filter(
+        nomina =>
+          String(nomina.id) !== String(nominaExistente.id)
+      );
+
+    if (otrasNominasSuperpuestas.length > 0) {
+      setNominasDuplicadas(otrasNominasSuperpuestas);
+
+      setError(
+        'No se puede recalcular porque existen otras nóminas con períodos superpuestos. Revise los registros antes de continuar.'
+      );
+
+      return;
+    }
+
+    setNominasDuplicadas([]);
 
     try {
 
@@ -774,21 +870,87 @@ export default function Nomina() {
     }
   }
 
+    // ======================================================
+  // APROBAR NÓMINA
+  // ======================================================
+
+  async function aprobarNomina() {
+    if (!nominaExistente?.id) {
+      setError('No hay una nómina seleccionada para aprobar.');
+      return;
+    }
+
+    if (nominaExistente.estado !== 'CALCULADA') {
+      setError('Solo se pueden aprobar nóminas calculadas.');
+      return;
+    }
+
+    const confirmar = window.confirm(
+      '¿Confirmas que deseas aprobar esta nómina? Esta acción cambiará su estado y registrará el evento en el historial.'
+    );
+
+    if (!confirmar) return;
+
+    try {
+      setCambiandoEstado(true);
+      setError('');
+      setMensaje('');
+
+      const respuesta = await cambiarEstadoNomina(
+        nominaExistente.id,
+        'APROBADA'
+      );
+
+      const nominaActualizada = await obtenerNomina(
+        nominaExistente.id
+      );
+
+      setNominaExistente(nominaActualizada);
+
+      setNominas(nominasActuales =>
+        nominasActuales.map(item =>
+          item.id === nominaActualizada.id
+            ? nominaActualizada
+            : item
+        )
+      );
+
+      setMensaje(
+        respuesta.mensaje ||
+        'Nómina aprobada correctamente.'
+      );
+
+    } catch (error) {
+      console.error('Error aprobando nómina:', error);
+
+      setError(
+        error.message ||
+        'No se pudo aprobar la nómina.'
+      );
+
+    } finally {
+      setCambiandoEstado(false);
+    }
+  }
+
   // ====================================================
   // DATOS DEL RESULTADO
   // ====================================================
 
   const analisis =
     resultadoNomina?.analisisProgramaciones ||
+    nominaExistente?.analisisProgramaciones ||
     {};
 
-  const detalleHorasExtra =
-    resultadoNomina?.detalleHorasExtra ||
-    {};
+    const detalleHorasExtra =
+      resultadoNomina?.detalleHorasExtra ||
+      nominaExistente?.detalleHorasExtra ||
+      {};
 
-  const detalleRecargos =
-    resultadoNomina?.detalleRecargos ||
-    {};
+    const detalleRecargos =
+      resultadoNomina?.detalleRecargos ||
+      nominaExistente?.detalleRecargos ||
+      {};
 
   /*
    * IMPORTANTE:
@@ -799,6 +961,7 @@ export default function Nomina() {
 
   const datosNomina =
     resultadoNomina?.nomina ||
+    nominaExistente ||
     {};
 
 
@@ -927,16 +1090,17 @@ export default function Nomina() {
           {mensaje}
 
         </div>
+        
       )}
 
 
-        {nominasDuplicadas.length > 1 && (
+        {nominasDuplicadas.length > 0 && (
           <div className="alert alert-warning" role="alert">
-            <strong>Se encontraron nóminas duplicadas.</strong>
+            <strong>Se encontraron períodos de nómina superpuestos.</strong>
 
             <p className="mb-3">
-              Hay {nominasDuplicadas.length} registros para el mismo período.
-              No se permitirá calcular ni recalcular hasta revisar los duplicados.
+              Hay {nominasDuplicadas.length} registros cuyos períodos se cruzan con el período seleccionado.
+              No se permitirá calcular ni recalcular hasta revisar los registros.
             </p>
 
             <div className="row g-3">
@@ -1246,7 +1410,7 @@ export default function Nomina() {
 
           <div className="card-body">
 
-                    <p className="text-muted mb-3">
+          <p className="text-muted mb-3">
           Revise las programaciones del período antes
           de calcular la nómina. Los descansos no se
           cuentan como horas trabajadas.
@@ -1464,7 +1628,6 @@ export default function Nomina() {
 
                   </div>
 
-
                   <div className="col-md-4">
 
                     Horas según cálculo:{' '}
@@ -1476,7 +1639,6 @@ export default function Nomina() {
                     </strong>
 
                   </div>
-
 
                   <div className="col-md-4">
 
@@ -1502,8 +1664,16 @@ export default function Nomina() {
           </div>
 
         </div>
+
       )}
 
+      {/* ==================================================
+          NOVEDADES
+      ================================================== */}
+
+      {/* ==================================================
+          NOVEDADES
+      ================================================== */}
 
       {/* ==================================================
           NOVEDADES
@@ -1620,17 +1790,34 @@ export default function Nomina() {
               </h5>
 
               {nominaExistente?.estado === 'CALCULADA' && (
-                <button
-                  type="button"
-                  className="btn btn-dark btn-sm"
-                  onClick={recalcularNomina}
-                  disabled={calculando}
-                >
-                  {calculando
-                    ? 'Recalculando...'
-                    : 'Recalcular nómina'}
-                </button>
+                <div className="d-flex gap-2">
+
+                  <button
+                    type="button"
+                    className="btn btn-dark btn-sm"
+                    onClick={recalcularNomina}
+                    disabled={calculando || cambiandoEstado}
+                  >
+                    {calculando
+                      ? 'Recalculando...'
+                      : 'Recalcular nómina'}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-success btn-sm"
+                    onClick={aprobarNomina}
+                    disabled={cambiandoEstado || calculando}
+                  >
+                    {cambiandoEstado
+                      ? 'Aprobando...'
+                      : 'Aprobar nómina'}
+                  </button>
+
+                </div>
+              
               )}
+              
 
             </div>
 
@@ -1862,7 +2049,7 @@ export default function Nomina() {
           RESULTADO DE LA NÓMINA CALCULADA
       ================================================== */}
 
-      {resultadoNomina && (
+      {(resultadoNomina || nominaExistente) && (
 
         <>
 
@@ -1895,7 +2082,7 @@ export default function Nomina() {
 
                     <div className="fs-4 fw-bold">
                       {mostrarCantidad(
-                        analisis.totalHorasProgramadas
+                        analisis.totalHorasTrabajadas
                       )}
                     </div>
 
@@ -1914,7 +2101,7 @@ export default function Nomina() {
 
                     <div className="fs-4 fw-bold">
                       {mostrarCantidad(
-                        analisis.totalHorasCalculadas
+                        analisis.totalHorasTrabajadas
                       )}
                     </div>
 
@@ -2194,6 +2381,10 @@ export default function Nomina() {
           </div>
 
 
+          
+          {(resultadoNomina || nominaExistente) && (
+            <>
+
           {/* ==================================================
               LIQUIDACIÓN
           ================================================== */}
@@ -2315,7 +2506,9 @@ export default function Nomina() {
 
                       <div className="fs-5 fw-bold">
                         {formatearDinero(
-                          resultadoNomina?.descuentoCalamidad || 0
+                          resultadoNomina?.descuentoCalamidad ??
+                          nominaExistente?.descuentoCalamidad ??
+                          0
                         )}
                       </div>
                     </div>
@@ -2631,121 +2824,80 @@ export default function Nomina() {
             </div>
 
           </div>
+            </>
+          )}
 
+              {/* ==================================================
+                  INCAPACIDADES
+              ================================================== */}
 
-          {/* ==================================================
-              INCAPACIDADES
-          ================================================== */}
+              {(resultadoNomina?.incapacidad || nominaExistente?.incapacidad) && (
 
-          {resultadoNomina.incapacidad && (
+                <div className="card shadow-sm mb-4">
 
-            <div className="card shadow-sm mb-4">
-
-              <div className="card-header">
-
-                <h5 className="mb-0">
-                  Incapacidades
-                </h5>
-
-              </div>
-
-
-              <div className="card-body">
-
-                <div className="row g-3">
-
-                  <div className="col-md-4">
-
-                    <strong>
-                      Días de incapacidad:
-                    </strong>
-
-
-                    <div className="col-md-4">
-                      <strong>Auxilio de transporte:</strong>
-                      <div>
-                        {formatearDinero(
-                          nominaExistente?.auxilioTransporte ?? 0
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="col-md-4">
-                      <strong>Ingreso base de cotización (IBC):</strong>
-                      <div>
-                        {formatearDinero(
-                          nominaExistente?.ingresoBaseCotizacion ?? 0
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="col-md-4">
-                      <strong>Salud:</strong>
-                      <div>
-                        {formatearDinero(
-                          nominaExistente?.salud ?? 0
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="col-md-4">
-                      <strong>Pensión:</strong>
-                      <div>
-                        {formatearDinero(
-                          nominaExistente?.pension ?? 0
-                        )}
-                      </div>
-                    </div>
-
-
-                    <div>
-                      {mostrarCantidad(
-                        resultadoNomina.incapacidad.cantidadDias
-                      )}
-                    </div>
-
+                  <div className="card-header">
+                    <h5 className="mb-0">
+                      Incapacidades
+                    </h5>
                   </div>
 
+                  <div className="card-body">
 
-                  <div className="col-md-4">
+                    <div className="row g-3">
 
-                    <strong>
-                      Valor por día:
-                    </strong>
+                      <div className="col-md-4">
 
-                    <div>
-                      {formatearDinero(
-                        resultadoNomina.incapacidad.valorDia
-                      )}
-                    </div>
+                        <strong>
+                          Días de incapacidad:
+                        </strong>
 
-                  </div>
+                        <div>
+                          {mostrarCantidad(
+                            (resultadoNomina?.incapacidad || nominaExistente?.incapacidad).cantidadDias
+                          )}
+                        </div>
 
+                      </div>
 
-                  <div className="col-md-4">
+                      <div className="col-md-4">
 
-                    <strong>
-                      Valor total:
-                    </strong>
+                        <strong>
+                          Valor por día:
+                        </strong>
 
-                    <div>
-                      {formatearDinero(
-                        resultadoNomina.incapacidad.valorTotal
-                      )}
+                        <div>
+                          {formatearDinero(
+                            (resultadoNomina?.incapacidad || nominaExistente?.incapacidad).valorDia
+                          )}
+                        </div>
+
+                      </div>
+
+                      <div className="col-md-4">
+
+                        <strong>
+                          Valor total:
+                        </strong>
+
+                        <div>
+                          {formatearDinero(
+                            (resultadoNomina?.incapacidad || nominaExistente?.incapacidad).valorTotal
+                          )}
+                        </div>
+
+                      </div>
+
                     </div>
 
                   </div>
 
                 </div>
 
-              </div>
+              )}
+             </>
 
-            </div>
           )}
 
-        </>
-      )}
-
-    </div>
-  );
-}
+        </div>
+      );
+    }

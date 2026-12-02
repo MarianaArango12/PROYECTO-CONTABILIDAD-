@@ -13,6 +13,10 @@ import {
 
 // NUEVO: generación masiva de programaciones (varios empleados)
 import GeneradorMasivo from '../components/GeneradorMasivo'
+import {
+  obtenerConfiguracionesRotacion,
+  guardarConfiguracionRotacion,
+} from '../services/rotacion.service'
 
 function Programaciones() {
   const [empleados, setEmpleados] = useState([])
@@ -83,6 +87,31 @@ function Programaciones() {
     { tipo: 'DESCANSO', turnoId: '' },
   ])
 
+  // Configuración individual de rotación
+  const [rotacionEmpleadoId, setRotacionEmpleadoId] = useState('')
+  const [rotacionFechaInicio, setRotacionFechaInicio] = useState('')
+  const [rotacionModalidad, setRotacionModalidad] = useState('FIJA')
+
+  const [rotacionDiasTrabajo, setRotacionDiasTrabajo] = useState(4)
+  const [rotacionDiasDescanso, setRotacionDiasDescanso] = useState(2)
+
+  const [rotacionTurnoFijoId, setRotacionTurnoFijoId] = useState('')
+  const [rotacionTurnoDiaId, setRotacionTurnoDiaId] = useState('')
+  const [rotacionTurnoNocheId, setRotacionTurnoNocheId] = useState('')
+
+  const [rotacionInicio, setRotacionInicio] = useState('TRABAJO')
+  const [rotacionBloquePosterior, setRotacionBloquePosterior] = useState('DIA')
+
+  const [rotacionPasos, setRotacionPasos] = useState([
+    { esDescanso: false, turnoId: '' },
+    { esDescanso: true, turnoId: '' },
+  ])
+
+  const [historialRotacion, setHistorialRotacion] = useState([])
+  const [cargandoRotacion, setCargandoRotacion] = useState(false)
+  const [guardandoRotacion, setGuardandoRotacion] = useState(false)
+
+
   useEffect(() => {
     cargarDatos()
   }, [])
@@ -126,6 +155,92 @@ function Programaciones() {
       setError(err.message || 'No se pudieron cargar las programaciones')
     } finally {
       setCargando(false)
+    }
+  }
+
+  async function cargarHistorialRotacion(empleadoId) {
+    if (!empleadoId) {
+      setHistorialRotacion([])
+      return
+    }
+
+    try {
+      setCargandoRotacion(true)
+      setError('')
+
+      const respuesta = await obtenerConfiguracionesRotacion(empleadoId)
+
+      setHistorialRotacion(
+        Array.isArray(respuesta?.historial)
+          ? respuesta.historial
+          : []
+      )
+    } catch (err) {
+      console.error('Error al consultar rotación:', err)
+      setHistorialRotacion([])
+      setError(err.message || 'No se pudo consultar el historial de rotación')
+    } finally {
+      setCargandoRotacion(false)
+    }
+  }
+
+      async function manejarGuardarRotacion() {
+    try {
+      if (!rotacionEmpleadoId) {
+        throw new Error('Seleccione un empleado')
+      }
+
+      if (!rotacionFechaInicio) {
+        throw new Error('Seleccione la fecha de inicio')
+      }
+
+      const datos = {
+        modalidad: rotacionModalidad,
+        fechaInicio: rotacionFechaInicio,
+      }
+
+      if (rotacionModalidad === 'FIJA') {
+        datos.diasTrabajo = Number(rotacionDiasTrabajo)
+        datos.diasDescanso = Number(rotacionDiasDescanso)
+        datos.turnoFijoId = rotacionTurnoFijoId
+        datos.inicioRotacion = rotacionInicio
+      }
+
+      if (rotacionModalidad === 'ALTERNADA') {
+        datos.diasTrabajo = Number(rotacionDiasTrabajo)
+        datos.diasDescanso = Number(rotacionDiasDescanso)
+        datos.turnoDiaId = rotacionTurnoDiaId
+        datos.turnoNocheId = rotacionTurnoNocheId
+        datos.inicioRotacion = rotacionInicio
+        datos.bloquePosteriorDescanso =
+          rotacionInicio === 'DESCANSO'
+            ? rotacionBloquePosterior
+            : null
+      }
+
+      if (rotacionModalidad === 'PERSONALIZADA') {
+        datos.pasos = rotacionPasos.map((paso) => ({
+          esDescanso: paso.esDescanso,
+          turnoId: paso.esDescanso ? null : paso.turnoId,
+        }))
+      }
+
+      setGuardandoRotacion(true)
+      setError('')
+
+      await guardarConfiguracionRotacion(
+        rotacionEmpleadoId,
+        datos
+      )
+
+      await cargarHistorialRotacion(rotacionEmpleadoId)
+
+      setMensaje('Configuración de rotación guardada correctamente.')
+    } catch (err) {
+      console.error('Error al guardar rotación:', err)
+      setError(err.message || 'No se pudo guardar la configuración')
+    } finally {
+      setGuardandoRotacion(false)
     }
   }
 
@@ -1062,8 +1177,12 @@ function Programaciones() {
       const resultado = await generarProgramaciones(datos)
 
       setMensaje(
-        resultado?.mensaje ||
-          'Se procesó la generación de programaciones. Revisa el resultado y la tabla.'
+        `${resultado?.mensaje || 'Generación procesada.'} 
+        Días del período: ${resultado?.totalDias ?? 0}.
+        Creadas: ${resultado?.creadas ?? 0}.
+        Omitidas por nóminas cerradas: ${resultado?.omitidasPorNominaCerrada ?? 0}.
+        Omitidas por duplicados: ${resultado?.omitidasPorDuplicado ?? 0}.
+        Total omitidas: ${resultado?.omitidas ?? 0}.`
       )
 
       await cargarDatos()
@@ -1344,33 +1463,6 @@ function Programaciones() {
                   <label className="form-label">
                     Estado
                   </label>
-
-                  <select
-                    className="form-select"
-                    name="estado"
-                    value={formulario.estado}
-                    onChange={manejarCambio}
-                  >
-                    <option value="PROGRAMADO">
-                      PROGRAMADO
-                    </option>
-
-                    <option value="CUMPLIDO">
-                      CUMPLIDO
-                    </option>
-
-                    <option value="CAMBIO">
-                      CAMBIO
-                    </option>
-
-                    <option value="AUSENCIA">
-                      AUSENCIA
-                    </option>
-
-                    <option value="CANCELADO">
-                      CANCELADO
-                    </option>
-                  </select>
                 </div>
 
                 <div className="col-md-8">
@@ -1900,6 +1992,438 @@ function Programaciones() {
         )}
       </div>
 
+
+      {/* Configuración individual de rotación */}
+      <div className="card shadow-sm mb-4">
+        <div className="card-header">
+          <button
+            type="button"
+            className="btn btn-link text-decoration-none text-dark w-100 text-start p-0"
+            onClick={() =>
+              setSeccionAbierta(
+                seccionAbierta === 'rotacion' ? '' : 'rotacion'
+              )
+            }
+          >
+            <strong>Configuración individual de rotación</strong>
+          </button>
+        </div>
+
+        {seccionAbierta === 'rotacion' && (
+          <div className="card-body">
+            <p className="text-muted">
+              Configure la rotación de cada empleado. Guardar una
+              configuración no modifica las programaciones existentes
+              ni ejecuta la generación de turnos.
+            </p>
+
+            <div className="row g-3">
+              <div className="col-md-4">
+                <label className="form-label">Empleado</label>
+                <select
+                  className="form-select"
+                  value={rotacionEmpleadoId}
+                  onChange={(e) => {
+                    const id = e.target.value
+                    setRotacionEmpleadoId(id)
+                    cargarHistorialRotacion(id)
+                  }}
+                >
+                  <option value="">Seleccione un empleado</option>
+                  {empleados
+                    .filter((empleado) => empleado.activo !== false)
+                    .map((empleado) => (
+                      <option key={empleado.id} value={empleado.id}>
+                        {obtenerNombreEmpleado(empleado)}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div className="col-md-4">
+                <label className="form-label">Fecha desde la que aplica</label>
+                <input
+                  type="date"
+                  className="form-control"
+                  value={rotacionFechaInicio}
+                  onChange={(e) => setRotacionFechaInicio(e.target.value)}
+                />
+              </div>
+
+              <div className="col-md-4">
+                <label className="form-label">Modalidad</label>
+                <select
+                  className="form-select"
+                  value={rotacionModalidad}
+                  onChange={(e) => setRotacionModalidad(e.target.value)}
+                >
+                  <option value="FIJA">Fija</option>
+                  <option value="ALTERNADA">Alternada</option>
+                  <option value="PERSONALIZADA">Personalizada</option>
+                </select>
+              </div>
+                          {rotacionModalidad === 'FIJA' && (
+              <div className="row g-3 mt-2">
+                <div className="col-md-3">
+                  <label className="form-label">Días de trabajo</label>
+                  <input
+                    type="number"
+                    min="1"
+                    className="form-control"
+                    value={rotacionDiasTrabajo}
+                    onChange={(e) =>
+                      setRotacionDiasTrabajo(e.target.value)
+                    }
+                  />
+                </div>
+
+                <div className="col-md-3">
+                  <label className="form-label">Días de descanso</label>
+                  <input
+                    type="number"
+                    min="0"
+                    className="form-control"
+                    value={rotacionDiasDescanso}
+                    onChange={(e) =>
+                      setRotacionDiasDescanso(e.target.value)
+                    }
+                  />
+                </div>
+
+                <div className="col-md-3">
+                  <label className="form-label">Turno fijo</label>
+                  <select
+                    className="form-select"
+                    value={rotacionTurnoFijoId}
+                    onChange={(e) =>
+                      setRotacionTurnoFijoId(e.target.value)
+                    }
+                  >
+                    <option value="">Seleccione un turno</option>
+                    {turnos
+                      .filter((turno) =>
+                        turno.activo !== false &&
+                        turno.nombre?.toLowerCase() !== 'descanso' &&
+                        Number(turno.horasProgramadas) > 0
+                      )
+                      .map((turno) => (
+                        <option key={turno.id} value={turno.id}>
+                          {turno.nombre} — {turno.horasProgramadas} horas
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div className="col-md-3">
+                  <label className="form-label">Inicio de rotación</label>
+                  <select
+                    className="form-select"
+                    value={rotacionInicio}
+                    onChange={(e) => setRotacionInicio(e.target.value)}
+                  >
+                    <option value="TRABAJO">Iniciar trabajando</option>
+                    <option value="DESCANSO">Iniciar descansando</option>
+                  </select>
+                </div>
+              </div>
+            )}
+              {rotacionModalidad === 'ALTERNADA' && (
+              <div className="row g-3 mt-2">
+                <div className="col-md-3">
+                  <label className="form-label">Días de trabajo</label>
+                  <input
+                    type="number"
+                    min="1"
+                    className="form-control"
+                    value={rotacionDiasTrabajo}
+                    onChange={(e) =>
+                      setRotacionDiasTrabajo(e.target.value)
+                    }
+                  />
+                </div>
+
+                <div className="col-md-3">
+                  <label className="form-label">Días de descanso</label>
+                  <input
+                    type="number"
+                    min="0"
+                    className="form-control"
+                    value={rotacionDiasDescanso}
+                    onChange={(e) =>
+                      setRotacionDiasDescanso(e.target.value)
+                    }
+                  />
+                </div>
+
+                <div className="col-md-3">
+                  <label className="form-label">Turno de día</label>
+                  <select
+                    className="form-select"
+                    value={rotacionTurnoDiaId}
+                    onChange={(e) =>
+                      setRotacionTurnoDiaId(e.target.value)
+                    }
+                  >
+                    <option value="">Seleccione turno de día</option>
+                    {turnos
+                      .filter((turno) =>
+                        turno.activo !== false &&
+                        turno.tipo === 'DIA' &&
+                        Number(turno.horasProgramadas) > 0
+                      )
+                      .map((turno) => (
+                        <option key={turno.id} value={turno.id}>
+                          {turno.nombre} — {turno.horasProgramadas} horas
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div className="col-md-3">
+                  <label className="form-label">Turno de noche</label>
+                  <select
+                    className="form-select"
+                    value={rotacionTurnoNocheId}
+                    onChange={(e) =>
+                      setRotacionTurnoNocheId(e.target.value)
+                    }
+                  >
+                    <option value="">Seleccione turno de noche</option>
+                    {turnos
+                      .filter((turno) =>
+                        turno.activo !== false &&
+                        turno.tipo === 'NOCHE' &&
+                        Number(turno.horasProgramadas) > 0
+                      )
+                      .map((turno) => (
+                        <option key={turno.id} value={turno.id}>
+                          {turno.nombre} — {turno.horasProgramadas} horas
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div className="col-md-4">
+                  <label className="form-label">Inicio de rotación</label>
+                  <select
+                    className="form-select"
+                    value={rotacionInicio}
+                    onChange={(e) => setRotacionInicio(e.target.value)}
+                  >
+                    <option value="DIA">Iniciar de día</option>
+                    <option value="NOCHE">Iniciar de noche</option>
+                    <option value="DESCANSO">Iniciar descansando</option>
+                  </select>
+                </div>
+
+                {rotacionInicio === 'DESCANSO' && (
+                  <div className="col-md-4">
+                    <label className="form-label">
+                      Después del descanso continúa
+                    </label>
+                    <select
+                      className="form-select"
+                      value={rotacionBloquePosterior}
+                      onChange={(e) =>
+                        setRotacionBloquePosterior(e.target.value)
+                      }
+                    >
+                      <option value="DIA">Con turno de día</option>
+                      <option value="NOCHE">Con turno de noche</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
+               {rotacionModalidad === 'PERSONALIZADA' && (
+              <div className="mt-3">
+                <div className="d-flex justify-content-between align-items-center mb-3">
+                  <div>
+                    <label className="form-label fw-bold mb-1">
+                      Secuencia personalizada
+                    </label>
+                    <p className="text-muted small mb-0">
+                      Agregue los turnos y descansos en el orden en que deben repetirse.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="btn btn-outline-primary btn-sm"
+                    disabled={rotacionPasos.length >= 62}
+                    onClick={() =>
+                      setRotacionPasos((actual) => [
+                        ...actual,
+                        { esDescanso: false, turnoId: '' },
+                      ])
+                    }
+                  >
+                    Agregar paso
+                  </button>
+                </div>
+
+                {rotacionPasos.map((paso, indice) => (
+                  <div
+                    className="row g-2 align-items-end mb-2"
+                    key={indice}
+                  >
+                    <div className="col-md-2">
+                      <label className="form-label">
+                        Paso {indice + 1}
+                      </label>
+                      <select
+                        className="form-select"
+                        value={paso.esDescanso ? 'DESCANSO' : 'TRABAJO'}
+                        onChange={(e) => {
+                          const esDescanso = e.target.value === 'DESCANSO'
+
+                          setRotacionPasos((actual) =>
+                            actual.map((item, i) =>
+                              i === indice
+                                ? {
+                                    esDescanso,
+                                    turnoId: '',
+                                  }
+                                : item
+                            )
+                          )
+                        }}
+                      >
+                        <option value="TRABAJO">Trabajo</option>
+                        <option value="DESCANSO">Descanso</option>
+                      </select>
+                    </div>
+
+                    {!paso.esDescanso && (
+                      <div className="col-md-7">
+                        <label className="form-label">Turno</label>
+                        <select
+                          className="form-select"
+                          value={paso.turnoId}
+                          onChange={(e) =>
+                            setRotacionPasos((actual) =>
+                              actual.map((item, i) =>
+                                i === indice
+                                  ? { ...item, turnoId: e.target.value }
+                                  : item
+                              )
+                            )
+                          }
+                        >
+                          <option value="">Seleccione un turno</option>
+                          {turnos
+                            .filter((turno) =>
+                              turno.activo !== false &&
+                              turno.nombre?.toLowerCase() !== 'descanso' &&
+                              Number(turno.horasProgramadas) > 0
+                            )
+                            .map((turno) => (
+                              <option key={turno.id} value={turno.id}>
+                                {turno.nombre} — {turno.tipo} — {turno.horasProgramadas} horas
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div className={paso.esDescanso ? 'col-md-7' : 'col-md-3'}>
+                      <button
+                        type="button"
+                        className="btn btn-outline-danger w-100"
+                        disabled={rotacionPasos.length <= 1}
+                        onClick={() =>
+                          setRotacionPasos((actual) =>
+                            actual.filter((_, i) => i !== indice)
+                          )
+                        }
+                      >
+                        Eliminar paso
+                      </button>
+                    </div>
+                  </div>
+                ))}
+
+                <small className="text-muted">
+                  Máximo 62 pasos. La secuencia se repetirá automáticamente.
+                </small>
+              </div>
+             )}
+
+            <div className="d-flex justify-content-end mt-4">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={manejarGuardarRotacion}
+                disabled={guardandoRotacion}
+              >
+                {guardandoRotacion
+                  ? 'Guardando...'
+                  : 'Guardar configuración'}
+              </button>
+            </div>
+                        {rotacionEmpleadoId && (
+              <div className="mt-4">
+                <hr />
+                <h6 className="fw-bold mb-3">
+                  Historial de configuraciones de rotación
+                </h6>
+
+                {cargandoRotacion ? (
+                  <p className="text-muted">
+                    Cargando historial...
+                  </p>
+                ) : historialRotacion.length === 0 ? (
+                  <p className="text-muted">
+                    Este empleado todavía no tiene configuraciones guardadas.
+                  </p>
+                ) : (
+                  <div className="table-responsive">
+                    <table className="table table-sm table-bordered align-middle">
+                      <thead className="table-light">
+                        <tr>
+                          <th>Desde</th>
+                          <th>Hasta</th>
+                          <th>Modalidad</th>
+                          <th>Secuencia / Turnos</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {historialRotacion.map((configuracion) => (
+                          <tr key={configuracion.id}>
+                            <td>
+                              {new Date(configuracion.fechaInicio).toLocaleDateString('es-CO', { timeZone: 'UTC' })}
+                            </td>
+                            <td>
+                              {configuracion.fechaFin
+                                ? new Date(configuracion.fechaFin).toLocaleDateString('es-CO', { timeZone: 'UTC' })
+                                : 'Sin fecha de fin'}
+                            </td>
+                            <td>{configuracion.modalidad}</td>
+                            <td>
+                              {configuracion.modalidad === 'PERSONALIZADA'
+                                ? configuracion.pasos?.map((paso) =>
+                                    paso.esDescanso
+                                      ? 'Descanso'
+                                      : paso.turno?.nombre || 'Turno'
+                                  ).join(' → ')
+                                : configuracion.modalidad === 'FIJA'
+                                  ? `${configuracion.diasTrabajo} trabajo / ${configuracion.diasDescanso} descanso — ${configuracion.turnoFijo?.nombre || 'Turno'}`
+                                  : `${configuracion.diasTrabajo} día(s) / ${configuracion.diasDescanso} descanso — Día: ${configuracion.turnoDia?.nombre || '—'} / Noche: ${configuracion.turnoNoche?.nombre || '—'}`
+                              }
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+            </div>
+          </div>
+        )}
+      </div>
+
       <div className="card shadow-sm">
         <div className="card-header">
           <strong>
@@ -2149,6 +2673,7 @@ function Programaciones() {
                               <button
                                 type="button"
                                 className="btn btn-sm btn-outline-secondary"
+                                disabled={programacion.estado !== 'PROGRAMADO'}
                                 onClick={() =>
                                   setAccionAbierta(
                                     accionAbierta ===

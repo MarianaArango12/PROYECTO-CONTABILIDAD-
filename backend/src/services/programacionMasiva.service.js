@@ -37,6 +37,85 @@ const esISO = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !
 const diasEntre = (a, b) => Math.round((aUTC(b) - aUTC(a)) / DIA_MS);
 const mod = (n, m) => ((n % m) + m) % m;
 
+function crearCicloConfiguracion(configuracion) {
+  if (configuracion.modalidad === 'PERSONALIZADA') {
+    return (configuracion.pasos ?? []).map((paso) =>
+      paso.esDescanso
+        ? { descanso: true }
+        : { turnoId: paso.turnoId }
+    );
+  }
+
+  const ciclo = [];
+
+  if (configuracion.modalidad === 'FIJA') {
+    for (let i = 0; i < configuracion.diasTrabajo; i++) {
+      ciclo.push({ turnoId: configuracion.turnoFijoId });
+    }
+
+    for (let i = 0; i < configuracion.diasDescanso; i++) {
+      ciclo.push({ descanso: true });
+    }
+
+    return ciclo;
+  }
+
+  if (configuracion.modalidad === 'ALTERNADA') {
+    for (let i = 0; i < configuracion.diasTrabajo; i++) {
+      ciclo.push({ turnoId: configuracion.turnoDiaId });
+    }
+
+    for (let i = 0; i < configuracion.diasDescanso; i++) {
+      ciclo.push({ descanso: true });
+    }
+
+    for (let i = 0; i < configuracion.diasTrabajo; i++) {
+      ciclo.push({ turnoId: configuracion.turnoNocheId });
+    }
+
+    for (let i = 0; i < configuracion.diasDescanso; i++) {
+      ciclo.push({ descanso: true });
+    }
+
+    return ciclo;
+  }
+
+  return [];
+}
+
+function obtenerPosicionInicial(configuracion) {
+  const trabajo = configuracion.diasTrabajo;
+  const descanso = configuracion.diasDescanso;
+
+  if (configuracion.modalidad === 'PERSONALIZADA') {
+    return 0;
+  }
+
+  if (configuracion.modalidad === 'FIJA') {
+    return configuracion.inicioRotacion === 'DESCANSO'
+      ? trabajo
+      : 0;
+  }
+
+  if (configuracion.modalidad === 'ALTERNADA') {
+    if (configuracion.inicioRotacion === 'DIA') {
+      return 0;
+    }
+
+    if (configuracion.inicioRotacion === 'NOCHE') {
+      return trabajo + descanso;
+    }
+
+    if (configuracion.inicioRotacion === 'DESCANSO') {
+      return configuracion.bloquePosteriorDescanso === 'DIA'
+        ? (2 * trabajo) + descanso
+        : trabajo;
+    }
+  }
+
+  return 0;
+}
+
 function normalizarCiclo(ciclo) {
   if (!Array.isArray(ciclo) || ciclo.length === 0) return null;
 
@@ -58,20 +137,9 @@ function normalizarCiclo(ciclo) {
 }
 
 async function obtenerTurnoDescanso() {
-  const existente = await prisma.turno.findFirst({
-    where: { nombre: { equals: 'Descanso', mode: 'insensitive' } },
-  });
-
-  if (existente) return existente;
-
-  return prisma.turno.create({
-    data: {
-      nombre: 'Descanso',
-      descripcion: 'Día de descanso. No genera horas.',
-      horasProgramadas: 0,
-      jornada: 0,
-      tipo: 'DIA',
-      activo: true,
+  return prisma.turno.findFirst({
+    where: {
+      nombre: { equals: 'Descanso', mode: 'insensitive' },
     },
   });
 }
@@ -80,14 +148,20 @@ export async function generarMasivo({
   desde,
   hasta,
   asignaciones,
+  empresaId,
   ciclo: cicloBase,
-  obraId: obraIdBase,
   estado = 'PROGRAMADO',
   reemplazar = false,
   vistaPrevia = false,
   escalonar = false,
 }) {
   // ---------- validaciones generales ----------
+  if (!empresaId) {
+  throw new ErrorValidacion(
+    'No se pudo identificar la empresa del usuario'
+    );
+  }
+
   if (!esISO(desde) || !esISO(hasta)) {
     throw new ErrorValidacion('desde y hasta deben tener formato AAAA-MM-DD');
   }
@@ -111,7 +185,7 @@ export async function generarMasivo({
   }
 
   const inicio = aUTC(desde);
-  const fin = aUTC(hasta);
+  const fin = new Date(aUTC(hasta).getTime() + DIA_MS - 1);
 
   // ---------- carga de datos (pocas consultas, no una por día) ----------
   const ids = [...new Set(asignaciones.map((a) => a.empleadoId).filter(Boolean))];
@@ -128,9 +202,21 @@ export async function generarMasivo({
     c?.forEach((x) => x.turnoId && turnoIds.add(x.turnoId))
   );
 
-  const [empleados, turnos, existentes, novedades] = await Promise.all([
+  
+     const [
+    empleados,
+    turnos,
+    asignacionesObra,
+    existentes,
+    novedades,
+    nominasCerradas,
+    configuracionesRotacion,
+  ] = await Promise.all([
     prisma.empleado.findMany({
-      where: { id: { in: ids } },
+      where: {
+        id: { in: ids },
+        empresaId,
+      },
       select: {
         id: true,
         nombres: true,
@@ -144,6 +230,30 @@ export async function generarMasivo({
       where: { id: { in: [...turnoIds] } },
     }),
 
+    prisma.asignacionObra.findMany({
+      where: {
+        empleadoId: { in: ids },
+        fechaInicio: { lte: fin },
+        OR: [
+          { fechaFin: null },
+          { fechaFin: { gte: inicio } },
+        ],
+        obra: {
+          empresaId,
+        },
+      },
+      select: {
+        empleadoId: true,
+        obraId: true,
+        fechaInicio: true,
+        fechaFin: true,
+        estado: true,
+      },
+      orderBy: {
+        fechaInicio: 'asc',
+      },
+    }),
+
     prisma.programacion.findMany({
       where: {
         empleadoId: { in: ids },
@@ -154,6 +264,7 @@ export async function generarMasivo({
         empleadoId: true,
         fecha: true,
         estado: true,
+        obraId: true,
       },
     }),
 
@@ -169,10 +280,147 @@ export async function generarMasivo({
         fecha: true,
       },
     }),
-  ]);
 
+    prisma.nomina.findMany({
+      where: {
+        empleadoId: { in: ids },
+        estado: { in: ['CALCULADA', 'APROBADA', 'PAGADA'] },
+        periodoInicio: { lte: fin },
+        periodoFin: { gte: inicio },
+      },
+      select: {
+        empleadoId: true,
+        periodoInicio: true,
+        periodoFin: true,
+      },
+    }),
+
+    prisma.configuracionRotacion.findMany({
+      where: {
+        empleadoId: { in: ids },
+        fechaInicio: { lte: fin },
+        OR: [
+          { fechaFin: null },
+          { fechaFin: { gte: inicio } },
+        ],
+      },
+      include: {
+        turnoFijo: true,
+        turnoDia: true,
+        turnoNoche: true,
+        pasos: {
+          include: {
+            turno: true,
+          },
+          orderBy: {
+            posicion: 'asc',
+          },
+        },
+      },
+      orderBy: {
+        fechaInicio: 'asc',
+      },
+    }),
+  ]);
   const empPorId = new Map(empleados.map((e) => [e.id, e]));
   const turnoPorId = new Map(turnos.map((t) => [t.id, t]));
+
+  // Incorporar los turnos asociados a las rotaciones guardadas.
+  for (const configuracion of configuracionesRotacion) {
+    const turnosConfiguracion = [
+      configuracion.turnoFijo,
+      configuracion.turnoDia,
+      configuracion.turnoNoche,
+      ...(configuracion.pasos ?? []).map((paso) => paso.turno),
+    ];
+
+    for (const turno of turnosConfiguracion) {
+      if (turno) {
+        turnoPorId.set(turno.id, turno);
+      }
+    }
+  }
+
+  // Historial de configuraciones de rotación por empleado.
+  const configuracionesPorEmpleado = new Map();
+
+  for (const configuracion of configuracionesRotacion) {
+    const lista =
+      configuracionesPorEmpleado.get(configuracion.empleadoId) ?? [];
+
+    lista.push(configuracion);
+
+    configuracionesPorEmpleado.set(
+      configuracion.empleadoId,
+      lista
+    );
+  }
+
+  // Obtiene la configuración vigente para una fecha específica.
+  const obtenerConfiguracionRotacionVigente = (
+    empleadoId,
+    fecha
+  ) => {
+    const historial =
+      configuracionesPorEmpleado.get(empleadoId) ?? [];
+
+    const vigentes = historial.filter((configuracion) => {
+      const fechaInicio = new Date(configuracion.fechaInicio);
+      const fechaFin = configuracion.fechaFin
+        ? new Date(configuracion.fechaFin)
+        : null;
+
+      return (
+        fechaInicio <= fecha &&
+        (!fechaFin || fechaFin >= fecha)
+      );
+    });
+
+    // Si hay configuraciones superpuestas, no elegir una al azar.
+    if (vigentes.length !== 1) {
+      return null;
+    }
+
+    return vigentes[0];
+  };
+
+  const asignacionesObraPorEmpleado = new Map();
+
+  for (const asignacion of asignacionesObra) {
+    const lista =
+      asignacionesObraPorEmpleado.get(asignacion.empleadoId) ?? [];
+
+    lista.push(asignacion);
+
+    asignacionesObraPorEmpleado.set(
+      asignacion.empleadoId,
+      lista
+    );
+  }
+
+    const obtenerObraIdVigente = (empleadoId, fecha) => {
+    const historial =
+      asignacionesObraPorEmpleado.get(empleadoId) ?? [];
+
+    const vigentes = historial.filter((asignacion) => {
+      const inicioAsignacion = new Date(asignacion.fechaInicio);
+      const finAsignacion = asignacion.fechaFin
+        ? new Date(asignacion.fechaFin)
+        : null;
+
+      return (
+        inicioAsignacion <= fecha &&
+        (!finAsignacion || finAsignacion >= fecha)
+      );
+    });
+
+    // Si hay más de una asignación vigente, no elegir una al azar.
+    if (vigentes.length !== 1) {
+      return null;
+    }
+
+    return vigentes[0].obraId;
+  };
 
   // Fechas en las que existe una novedad aprobada que impide
   // generar una programación de trabajo o de descanso.
@@ -180,54 +428,105 @@ export async function generarMasivo({
     novedades.map((n) => `${n.empleadoId}|${aISO(n.fecha)}`)
   );
 
-  const fechasProtegidas = conNovedad;
+  
+  // Fechas protegidas por nóminas CALCULÑADA, APROBADA o PAGADA 
+  const conNominaCerrada = new Set();
+
+  for (const nomina of nominasCerradas) {
+    const fechaInicio = new Date(nomina.periodoInicio);
+    fechaInicio.setUTCHours(0, 0, 0, 0);
+
+    const fechaFin = new Date(nomina.periodoFin);
+    fechaFin.setUTCHours(0, 0, 0, 0);
+
+    for (
+      let tiempo = fechaInicio.getTime();
+      tiempo <= fechaFin.getTime();
+      tiempo += DIA_MS
+    ) {
+      conNominaCerrada.add(
+        `${nomina.empleadoId}|${aISO(new Date(tiempo))}`
+      );
+    }
+  }
+
+  // Una fecha está protegida si tiene novedad aprobada
+  // o pertenece a una nómina cerrada.
+  const fechasProtegidas = new Set([
+    ...conNovedad,
+    ...conNominaCerrada,
+  ]);
+
 
   // Las programaciones existentes se conservan cuando:
   // - no se solicitó reemplazar;
   // - su estado no es PROGRAMADO;
-  // - o la fecha está protegida por una novedad aprobada.
-  const ocupado = new Set(
+  // - o la fecha está protegida por una novedad aprobada
+  //   o por una nómina CALCULADA, APROBADA o PAGADA 
+    const ocupado = new Set(
     existentes
       .filter((e) => {
         const clave = `${e.empleadoId}|${aISO(e.fecha)}`;
 
+        const obraVigente = obtenerObraIdVigente(
+          e.empleadoId,
+          aUTC(aISO(e.fecha))
+        );
+
         return (
           !reemplazar ||
           e.estado !== 'PROGRAMADO' ||
-          fechasProtegidas.has(clave)
+          fechasProtegidas.has(clave) ||
+          !e.obraId ||
+          !obraVigente
         );
       })
       .map((e) => `${e.empleadoId}|${aISO(e.fecha)}`)
   );
 
-  // Solo se eliminan programaciones PROGRAMADO que no estén
-  // protegidas por una novedad aprobada.
+  // Solo reemplazar programaciones PROGRAMADO que tengan
+  // una asignación de obra vigente para esa fecha.
   const programacionesAReemplazar = reemplazar
     ? existentes
         .filter((e) => {
           const clave = `${e.empleadoId}|${aISO(e.fecha)}`;
 
+          const obraVigente = obtenerObraIdVigente(
+            e.empleadoId,
+            aUTC(aISO(e.fecha))
+          );
+
           return (
             e.estado === 'PROGRAMADO' &&
-            !fechasProtegidas.has(clave)
+            !fechasProtegidas.has(clave) &&
+            Boolean(e.obraId) &&
+            Boolean(obraVigente)
           );
         })
         .map((e) => e.id)
     : [];
 
-  const aReemplazar = programacionesAReemplazar.length;
-
-  const necesitaDescanso = ciclos.some((c) =>
-    c?.some((x) => x.descanso)
+  const necesitaDescanso =
+  ciclos.some((c) => c?.some((x) => x.descanso)) ||
+  configuracionesRotacion.some(
+    (configuracion) =>
+      configuracion.diasDescanso > 0 ||
+      configuracion.pasos?.some((paso) => paso.esDescanso)
   );
 
-  const turnoDescanso =
-    necesitaDescanso && !vistaPrevia
-      ? await obtenerTurnoDescanso()
-      : null;
+  const turnoDescanso = necesitaDescanso
+    ? await obtenerTurnoDescanso()
+    : null;
+
+  if (necesitaDescanso && !turnoDescanso && !vistaPrevia) {
+    throw new ErrorValidacion(
+      'No existe un turno llamado "Descanso". Debe registrarlo antes de generar programaciones con días de descanso.'
+    );
+  }
 
   // ---------- construcción ----------
   const filas = [];
+  const detalleVistaPrevia = [];
   const resumen = [];
   const errores = [];
   const vistos = new Set();
@@ -242,7 +541,9 @@ export async function generarMasivo({
       });
 
     const emp = empPorId.get(a.empleadoId);
-    const ciclo = ciclos[idx];
+    const cicloManual = ciclos[idx];
+    const historialRotacion =
+      configuracionesPorEmpleado.get(a.empleadoId) ?? [];
 
     if (!a.empleadoId || !emp) {
       return falla('Empleado no encontrado');
@@ -258,33 +559,61 @@ export async function generarMasivo({
       return falla('Empleado inactivo');
     }
 
-    if (!ciclo) {
-      return falla('Ciclo vacío o inválido');
-    }
-
     if (
-      ciclo.some(
-        (x) => x.turnoId && !turnoPorId.get(x.turnoId)?.activo
-      )
-    ) {
-      return falla('Turno inexistente o inactivo');
-    }
+  !cicloManual?.length &&
+  !historialRotacion.length
+) {
+  return falla('No tiene ciclo manual ni configuración de rotación');
+}
 
-    const ancla = a.fechaAncla ?? desde;
+if (
+  cicloManual?.some(
+    (x) => x.turnoId && !turnoPorId.get(x.turnoId)?.activo
+  )
+) {
+  return falla('Turno inexistente o inactivo');
+}
 
-    if (!esISO(ancla)) {
-      return falla('fechaAncla inválida');
-    }
+const ciclosConfigurados = historialRotacion.map((configuracion) => ({
+  configuracion,
+  ciclo: crearCicloConfiguracion(configuracion),
+}));
 
-    const pos = Number.isInteger(a.posicionInicial)
-      ? a.posicionInicial
-      : escalonar
-        ? (idx % ciclo.length) + 1
-        : 1;
+if (
+  ciclosConfigurados.some(({ ciclo }) => !ciclo.length)
+) {
+  return falla('Configuración de rotación vacía o inválida');
+}
 
-    const base = diasEntre(ancla, desde) + pos - 1;
-    const obraId = a.obraId ?? obraIdBase ?? null;
+if (
+  ciclosConfigurados.some(({ ciclo }) =>
+    ciclo.some(
+      (x) => x.turnoId && !turnoPorId.get(x.turnoId)?.activo
+    )
+  )
+) {
+  return falla('Turno de rotación inexistente o inactivo');
+}
 
+const ancla = a.fechaAncla ?? desde;
+
+if (cicloManual?.length && !esISO(ancla)) {
+  return falla('fechaAncla inválida');
+}
+
+const pos = cicloManual?.length
+  ? Number.isInteger(a.posicionInicial)
+    ? a.posicionInicial
+    : escalonar
+      ? (idx % cicloManual.length) + 1
+      : 1
+  : 0;
+
+const base = cicloManual?.length
+  ? diasEntre(ancla, desde) + pos - 1
+  : 0;
+
+    
     const r = {
       empleadoId: emp.id,
       empleado: `${emp.apellidos} ${emp.nombres}`.trim(),
@@ -294,20 +623,33 @@ export async function generarMasivo({
       horas: 0,
       omitidas: 0,
       conNovedad: 0,
+      conNominaCerrada: 0,
+      sinAsignacion: 0,
     };
+
 
     for (let i = 0; i < dias; i++) {
       const fecha = new Date(inicio.getTime() + i * DIA_MS);
       const clave = `${emp.id}|${aISO(fecha)}`;
 
-      // Una novedad aprobada protege la fecha y evita que se
-      // genere un turno o un descanso en ese día.
+      
+      // Las novedades aprobadas protegen la fecha.
       if (conNovedad.has(clave)) {
         r.conNovedad++;
         r.omitidas++;
         omitidas++;
         continue;
       }
+
+      // Las nóminas cerradas también protegen la fecha.
+      if (conNominaCerrada.has(clave)) {
+        r.conNominaCerrada =
+          (r.conNominaCerrada ?? 0) + 1;
+        r.omitidas++;
+        omitidas++;
+        continue;
+      }
+
 
       // Respeta programaciones existentes que no se pueden reemplazar.
       if (ocupado.has(clave)) {
@@ -316,7 +658,59 @@ export async function generarMasivo({
         continue;
       }
 
-      const item = ciclo[mod(base + i, ciclo.length)];
+      // La obra se determina según la asignación vigente en esta fecha.
+      const obraIdDia = obtenerObraIdVigente(emp.id, fecha);
+
+      if (!obraIdDia) {
+        r.sinAsignacion++;
+        r.omitidas++;
+        omitidas++;
+        continue;
+      }
+
+      const configuracionesVigentes = historialRotacion.filter(
+        (configuracion) => {
+          const fechaInicioConfig = aUTC(aISO(configuracion.fechaInicio));
+          const fechaFinConfig = configuracion.fechaFin
+            ? aUTC(aISO(configuracion.fechaFin))
+            : null;
+
+          return (
+            fechaInicioConfig <= fecha &&
+            (!fechaFinConfig || fechaFinConfig >= fecha)
+          );
+        }
+      );
+
+      if (configuracionesVigentes.length > 1) {
+        falla(`Hay configuraciones de rotación superpuestas para ${aISO(fecha)}`);
+        r.omitidas++;
+        omitidas++;
+        continue;
+      }
+
+      let item;
+
+      if (configuracionesVigentes.length === 1) {
+        const configuracion = configuracionesVigentes[0];
+        const cicloConfigurado = crearCicloConfiguracion(configuracion);
+        const diasDesdeConfiguracion = diasEntre(
+          aISO(configuracion.fechaInicio),
+          aISO(fecha)
+        );
+        const posicion = obtenerPosicionInicial(configuracion);
+
+        item = cicloConfigurado[
+          mod(diasDesdeConfiguracion + posicion, cicloConfigurado.length)
+        ];
+      } else if (cicloManual?.length) {
+        item = cicloManual[mod(base + i, cicloManual.length)];
+      } else {
+        falla(`No hay configuración de rotación vigente para ${aISO(fecha)}`);
+        r.omitidas++;
+        omitidas++;
+        continue;
+      }
 
       if (item.descanso) {
         r.diasDescanso++;
@@ -324,13 +718,23 @@ export async function generarMasivo({
         filas.push({
           empleadoId: emp.id,
           turnoId: turnoDescanso?.id ?? null,
-          obraId,
+          obraId: obraIdDia,
           fecha,
           tipoProgramacion: 'DESCANSO',
           horaEntrada: null,
           horaSalida: null,
           horasProgramadas: 0,
           estado: 'PROGRAMADO',
+        });
+
+        detalleVistaPrevia.push({
+          empleadoId: emp.id,
+          fecha: aISO(fecha),
+          tipoProgramacion: 'DESCANSO',
+          turno: 'Descanso',
+          horaEntrada: null,
+          horaSalida: null,
+          horasProgramadas: 0,
         });
       } else {
         const t = turnoPorId.get(item.turnoId);
@@ -341,7 +745,7 @@ export async function generarMasivo({
         filas.push({
           empleadoId: emp.id,
           turnoId: t.id,
-          obraId,
+          obraId: obraIdDia,
           fecha,
           tipoProgramacion: 'TRABAJO',
           horaEntrada: t.horaEntrada,
@@ -349,32 +753,53 @@ export async function generarMasivo({
           horasProgramadas: t.horasProgramadas ?? 0,
           estado,
         });
+
+        detalleVistaPrevia.push({
+          empleadoId: emp.id,
+          fecha: aISO(fecha),
+          tipoProgramacion: 'TRABAJO',
+          turno: t.nombre,
+          horaEntrada: t.horaEntrada,
+          horaSalida: t.horaSalida,
+          horasProgramadas: t.horasProgramadas ?? 0,
+        });
       }
     }
 
     resumen.push(r);
   });
 
-  const totales = {
-    empleados: resumen.length,
-    filas: filas.length,
-    omitidas,
-    aReemplazar,
-    conNovedadAprobada: resumen.reduce(
-      (s, r) => s + r.conNovedad,
-      0
-    ),
-    errores: errores.length,
-  };
+  
+    const totales = {
+      empleados: resumen.length,
+      filas: filas.length,
+      omitidas,
+      aReemplazar: programacionesAReemplazar.length,
+      conNovedadAprobada: resumen.reduce(
+        (s, r) => s + r.conNovedad,
+        0
+      ),
+      conNominaCerrada: resumen.reduce(
+        (s, r) => s + r.conNominaCerrada,
+        0
+      ),
+      sinAsignacion: resumen.reduce(
+        (s, r) => s + r.sinAsignacion,
+        0
+      ),
+      errores: errores.length,
+    };
+
 
   if (vistaPrevia) {
-    return {
-      vistaPrevia: true,
-      totales,
-      resumen,
-      errores,
-    };
-  }
+  return {
+    vistaPrevia: true,
+    totales,
+    resumen,
+    detalle: detalleVistaPrevia,
+    errores,
+  };
+}
 
   // ---------- guardado en bloque, atómico ----------
   const operaciones = [];
@@ -424,8 +849,10 @@ export async function generarMasivo({
 
 export async function generarMasivoHandler(req, res) {
   try {
-    const resultado = await generarMasivo(req.body ?? {});
-
+    const resultado = await generarMasivo({
+      ...(req.body ?? {}),
+      empresaId: req.usuario?.empresaId,
+    });
     return res
       .status(resultado.vistaPrevia ? 200 : 201)
       .json(resultado);
